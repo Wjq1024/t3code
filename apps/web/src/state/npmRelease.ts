@@ -24,7 +24,7 @@ function unsupportedLookup(config: ServerConfig | null): ServerNpmReleaseError |
     ? null
     : new ServerNpmReleaseError({
         reason: msg(
-          "This server does not support registry lookups. Update it before switching tracks.",
+          "This server does not support release lookups. Update it before switching tracks.",
         ),
       });
 }
@@ -38,7 +38,7 @@ export function npmReleaseFailureMessage(
     ? new ServerNpmReleaseError({ reason: resolve(error.reason) }).message
     : resolve(
         msg(
-          "Could not check this environment's npm registry. Check the connection and registry settings.",
+          "Could not check this environment's release source. Check the connection and try again.",
         ),
       );
 }

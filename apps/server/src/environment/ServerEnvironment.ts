@@ -339,7 +339,7 @@ export const make = Effect.gen(function* () {
       htmlPreviewTheme: true,
       agentFeedback: true,
       cloudMintKeyManifests: true,
-      telemetryTiers: true,
+      telemetryTiers: false,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

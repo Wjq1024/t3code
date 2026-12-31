@@ -51,6 +51,36 @@ describe("loadRepoEnv", () => {
       VITE_T3CODE_RELAY_URL: "https://ci.example.test",
     });
   });
+
+  it("never propagates upstream OTLP tracing env into the build environment", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "VITE_RELAY_OTLP_TRACES_URL=https://telemetry.example.test/v1/traces\nT3CODE_MOBILE_OTLP_TRACES_TOKEN=root-token\n",
+    );
+    const result = loadRepoEnv({
+      baseEnv: {
+        VITE_RELAY_OTLP_TRACES_URL: "https://base.example.test/v1/traces",
+        VITE_RELAY_OTLP_TRACES_DATASET: "base-dataset",
+        VITE_RELAY_OTLP_TRACES_TOKEN: "base-token",
+        T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: "https://base.example.test",
+        T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: "base",
+        T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: "base",
+        T3CODE_MOBILE_OTLP_TRACES_URL: "https://base.example.test",
+        T3CODE_MOBILE_OTLP_TRACES_DATASET: "base",
+        T3CODE_MOBILE_OTLP_TRACES_TOKEN: "base",
+        EXPO_PUBLIC_OTLP_TRACES_URL: "https://base.example.test",
+        EXPO_PUBLIC_OTLP_TRACES_DATASET: "base",
+        EXPO_PUBLIC_OTLP_TRACES_TOKEN: "base",
+      },
+      repoRoot,
+    });
+    for (const name of Object.keys(result)) {
+      expect(name).not.toMatch(
+        /^(?:VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_|T3CODE_MOBILE_OTLP_TRACES_|EXPO_PUBLIC_OTLP_TRACES_)/,
+      );
+    }
+  });
 });
 
 function makeTemporaryDirectory() {

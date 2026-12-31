@@ -59,7 +59,12 @@ export const DesktopConfig = Config.all({
   ),
   desktopLauncherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
-  disableAutoUpdate: optionalBoolean("T3CODE_DISABLE_AUTO_UPDATE"),
+  // The trulyopen fork disables auto-updates in production builds. The mock update server is the
+  // only exception, so the desktop updater's local test harness can still enable it.
+  disableAutoUpdate: Config.all({
+    explicit: optionalBoolean("T3CODE_DISABLE_AUTO_UPDATE"),
+    mockUpdates: optionalBoolean("T3CODE_DESKTOP_MOCK_UPDATES"),
+  }).pipe(Config.map(({ explicit, mockUpdates }) => explicit || !mockUpdates)),
   mockUpdates: optionalBoolean("T3CODE_DESKTOP_MOCK_UPDATES"),
   mockUpdateServerPort: Config.Port("T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(
     Config.withDefault(3000),
