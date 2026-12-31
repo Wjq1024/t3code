@@ -269,7 +269,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -610,7 +610,7 @@ jobs:
             echo "::error::The agent changed git history (HEAD is no longer ${BASE_SHA})."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -706,7 +706,7 @@ jobs:
             echo "::error::The agent changed git history (HEAD is no longer ${BASE_SHA})."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -743,7 +743,7 @@ jobs:
             exit 1
           fi
           # Reject assume-unchanged / skip-worktree flags that hide tracked changes.
-          if git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             :
           else
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
@@ -802,7 +802,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -884,7 +884,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1069,7 +1069,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 1."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1114,7 +1114,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 1."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1198,7 +1198,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1383,7 +1383,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 2."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1428,7 +1428,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 2."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1512,7 +1512,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1697,7 +1697,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 3."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1742,7 +1742,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 3."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -1826,7 +1826,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2011,7 +2011,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 4."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2056,7 +2056,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 4."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2140,7 +2140,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2325,7 +2325,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 5."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2370,7 +2370,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 5."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2454,7 +2454,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2639,7 +2639,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 6."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2684,7 +2684,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 6."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2768,7 +2768,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2953,7 +2953,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 7."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -2998,7 +2998,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 7."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3082,7 +3082,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3267,7 +3267,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 8."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3312,7 +3312,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 8."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3396,7 +3396,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3581,7 +3581,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 9."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3626,7 +3626,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 9."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3710,7 +3710,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3895,7 +3895,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 10."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -3940,7 +3940,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 10."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4024,7 +4024,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4209,7 +4209,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 11."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4254,7 +4254,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 11."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4338,7 +4338,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4523,7 +4523,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 12."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4568,7 +4568,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 12."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4652,7 +4652,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4837,7 +4837,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 13."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4882,7 +4882,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 13."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -4966,7 +4966,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -5151,7 +5151,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 14."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -5196,7 +5196,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 14."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -5280,7 +5280,7 @@ jobs:
             git status --short
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -5465,7 +5465,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 15."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -5510,7 +5510,7 @@ jobs:
             echo "::error::Repair agent changed git history during round 15."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi
@@ -5778,7 +5778,7 @@ jobs:
             echo "::error::Candidate checkout is not clean."
             exit 1
           fi
-          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)\.repos\//) { print; bad=1 } } END { exit bad }'; then
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)\.repos\//) { print; bad=1 } } END { exit bad }'; then
             echo "::error::Candidate checkout has hidden index flags (assume-unchanged/skip-worktree)."
             exit 1
           fi

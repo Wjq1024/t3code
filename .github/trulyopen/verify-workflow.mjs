@@ -263,6 +263,9 @@ export function validateWorkflowText(text) {
     if (!prepare.includes("\\.repos\\/|\\.opencode\\/|\\.agents\\/|\\.claude\\/")) {
       errors.push("hidden index flag checks must allow only sparse-excluded config paths");
     }
+    if (!prepare.includes('sub(/^"/, "", path)')) {
+      errors.push("hidden index flag checks must unquote git ls-files paths");
+    }
     for (const [label, step] of [
       [
         "initial verification",

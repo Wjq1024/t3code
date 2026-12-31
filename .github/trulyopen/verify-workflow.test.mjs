@@ -410,3 +410,8 @@ NodeTest.test(
     NodeAssert.ok(auditGate.includes("commandPrune"));
   },
 );
+
+NodeTest.test("hidden index flag guard unquotes git ls-files output", () => {
+  const unquotedRemoved = baseWorkflow.replaceAll('sub(/^"/, "", path); ', "");
+  expectError(unquotedRemoved, "hidden index flag checks must unquote git ls-files paths");
+});
