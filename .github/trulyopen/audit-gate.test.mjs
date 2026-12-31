@@ -618,9 +618,9 @@ NodeTest.test(
   () => {
     const scratch = makeTemp();
     const reportDir = NodePath.join(scratch, "audit-report");
+    const roundDir = NodePath.join(reportDir, "round-1");
     const stateFile = NodePath.join(scratch, "loop-state.json");
-    NodeFS.mkdirSync(NodePath.join(reportDir, "round-1"), { recursive: true });
-    NodeFS.mkdirSync(NodePath.join(reportDir, "round-1", "evil-dir"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(roundDir, "evil-dir"), { recursive: true });
     NodeFS.mkdirSync(NodePath.join(reportDir, "unexpected-dir"), { recursive: true });
     const realFinding = {
       severity: "high",
@@ -642,7 +642,7 @@ NodeTest.test(
     ];
     for (const dimension of DIMENSIONS) {
       writeJson(
-        NodePath.join(reportDir, `round-1/report-${dimension}.json`),
+        NodePath.join(roundDir, `report-${dimension}.json`),
         makeReport({
           round: 1,
           dimension,
@@ -652,63 +652,52 @@ NodeTest.test(
         }),
       );
     }
-    writeJson(NodePath.join(reportDir, "index.json"), {});
-    writeJson(NodePath.join(reportDir, "round-1/summary.json"), {
-      round: 1,
-      candidate_sha: SHA_A,
-      issues_found: true,
-    });
-    NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/summary.md"), "# Safe summary\n");
-    writeJson(NodePath.join(reportDir, "round-1/repair-summary.json"), {
-      round: 1,
-      audited_sha: SHA_A,
-      head_sha: SHA_B,
-      commit: SHA_B,
-      changed_file_count: 1,
-      fixed_findings: [],
-    });
-    writeJson(NodePath.join(reportDir, "round-1/diagnostics.json"), {
+    runEvaluate(roundDir, 1, SHA_A, scratch);
+    writeJson(NodePath.join(roundDir, "diagnostics.json"), {
       round: 1,
       candidate_sha: SHA_A,
       generated_at: "2027-01-01T00:00:00Z",
       all_succeeded: true,
-      dimensions: DIMENSIONS.map((dimension) => ({ dimension })),
+      dimensions: DIMENSIONS.map((dimension) => ({
+        dimension,
+        started_at: "2027-01-01T00:00:00Z",
+        ended_at: "2027-01-01T00:00:01Z",
+        duration_seconds: 1,
+        exit_code: 0,
+        timed_out: false,
+        status: "ok",
+        category: "ok",
+      })),
     });
-    writeJson(stateFile, {
+    const repairFiles = NodePath.join(scratch, "repaired-files.txt");
+    NodeFS.writeFileSync(repairFiles, "apps/example.ts\n");
+    const recorded = runRecordRound({
+      stateFile,
+      reportRoot: reportDir,
+      round: 1,
       target: 5,
       max: 10,
-      rounds_completed: 1,
-      clean_round: null,
-      clean_sha: null,
-      last_audited_sha: SHA_A,
-      last_head_sha: SHA_B,
-      last_round_clean: false,
-      passed: false,
-      stopped: false,
-      history: [
-        {
-          round: 1,
-          audited_sha: SHA_A,
-          head_sha: SHA_B,
-          issues_found: true,
-          committed_sha: SHA_B,
-          clean_sha: null,
-        },
-      ],
+      auditedSha: SHA_A,
+      head: SHA_B,
+      issues: true,
+      repairFiles,
+      githubOutput: NodePath.join(scratch, "record.out"),
     });
-    NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/agent.log"), "RAW");
-    NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/evil-dir/secret.txt"), "RAW");
+    NodeAssert.equal(recorded.status, 0, recorded.stderr);
+    const state = JSON.parse(NodeFS.readFileSync(stateFile, "utf8"));
+    NodeFS.writeFileSync(NodePath.join(roundDir, "agent.log"), "RAW");
+    NodeFS.writeFileSync(NodePath.join(roundDir, "evil-dir/secret.txt"), "RAW");
     NodeFS.writeFileSync(NodePath.join(reportDir, "unexpected-dir/file.txt"), "RAW");
     NodeFS.writeFileSync(NodePath.join(reportDir, "extra.json"), "RAW");
     NodeFS.symlinkSync(
-      NodePath.join(reportDir, "round-1/agent.log"),
-      NodePath.join(reportDir, "round-1/report-X.json"),
+      NodePath.join(roundDir, "agent.log"),
+      NodePath.join(roundDir, "report-X.json"),
     );
     const result = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
     NodeAssert.equal(result.status, 0, result.stderr);
     NodeAssert.deepEqual(NodeFS.readdirSync(reportDir).sort(), ["index.json", "round-1"]);
     NodeAssert.deepEqual(
-      NodeFS.readdirSync(NodePath.join(reportDir, "round-1")).sort(),
+      NodeFS.readdirSync(roundDir).sort(),
       allowed
         .filter((rel) => rel.startsWith("round-1/"))
         .map((rel) => rel.slice("round-1/".length))
@@ -720,7 +709,7 @@ NodeTest.test(
 
     // A forged allowlisted report with credential material fails closed.
     writeJson(
-      NodePath.join(reportDir, "round-1/report-A.json"),
+      NodePath.join(roundDir, "report-A.json"),
       makeReport({
         round: 1,
         dimension: "A",
@@ -731,18 +720,110 @@ NodeTest.test(
     const forged = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
     NodeAssert.notEqual(forged.status, 0);
     NodeAssert.match(forged.stderr, /credential material/);
+    // Restore the canonical report so subsequent prune checks can proceed.
+    writeJson(
+      NodePath.join(roundDir, "report-A.json"),
+      makeReport({
+        round: 1,
+        dimension: "A",
+        sha: SHA_A,
+        status: "issues_found",
+        findings: [realFinding],
+      }),
+    );
+
+    // ANSI-split credentials are rejected fail-closed and never echoed.
+    const ansiSecret = "sk-test-ansi-secret-1234567890abcdef";
+    writeJson(
+      NodePath.join(roundDir, "report-B.json"),
+      makeReport({
+        round: 1,
+        dimension: "B",
+        sha: SHA_A,
+        summary: "leaked sk-test-ansi-\u001b[31msecret-1234567890abcdef",
+      }),
+    );
+    const ansiForged = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.notEqual(ansiForged.status, 0);
+    NodeAssert.match(ansiForged.stderr, /control characters/);
+    NodeAssert.equal(ansiForged.stderr.includes(ansiSecret), false);
+    writeJson(
+      NodePath.join(roundDir, "report-B.json"),
+      makeReport({
+        round: 1,
+        dimension: "B",
+        sha: SHA_A,
+        status: "issues_found",
+        findings: [realFinding],
+      }),
+    );
+
+    // Altered summary.md/index/diagnostics fail closed instead of being uploaded.
+    const summaryPath = NodePath.join(roundDir, "summary.md");
+    const originalSummary = NodeFS.readFileSync(summaryPath, "utf8");
+    NodeFS.writeFileSync(summaryPath, `${originalSummary}\nInjected content.\n`);
+    const badSummary = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.notEqual(badSummary.status, 0);
+    NodeAssert.match(badSummary.stderr, /summary\.md disagrees/);
+    NodeFS.writeFileSync(summaryPath, originalSummary);
+    writeJson(NodePath.join(reportDir, "index.json"), { ...state, passed: true });
+    const badIndex = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.notEqual(badIndex.status, 0);
+    NodeAssert.match(badIndex.stderr, /index\.json disagrees/);
+    writeJson(NodePath.join(reportDir, "index.json"), state);
+    writeJson(NodePath.join(roundDir, "diagnostics.json"), {
+      round: 1,
+      candidate_sha: SHA_A,
+      generated_at: "2027-01-01T00:00:00Z",
+      all_succeeded: true,
+      dimensions: DIMENSIONS.map((dimension) => ({ dimension })),
+    });
+    const badDiagnostics = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.notEqual(badDiagnostics.status, 0);
+    NodeAssert.match(badDiagnostics.stderr, /unsupported or missing fields/);
+    writeJson(NodePath.join(roundDir, "diagnostics.json"), {
+      round: 1,
+      candidate_sha: SHA_A,
+      generated_at: "2027-01-01T00:00:00Z",
+      all_succeeded: true,
+      dimensions: DIMENSIONS.map((dimension) => ({
+        dimension,
+        started_at: "2027-01-01T00:00:00Z",
+        ended_at: "2027-01-01T00:00:01Z",
+        duration_seconds: 1,
+        exit_code: 0,
+        timed_out: false,
+        status: "ok",
+        category: "ok",
+      })),
+    });
 
     // An unrecorded future round report is removed rather than uploaded.
     writeJson(
       NodePath.join(reportDir, "round-2/report-A.json"),
       makeReport({ round: 2, dimension: "A", sha: SHA_A }),
     );
-    const removedUnrecorded = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
-    NodeAssert.notEqual(removedUnrecorded.status, 0); // round-1 report-A still forged
-    NodeFS.rmSync(NodePath.join(reportDir, "round-1/report-A.json"));
     const pruned2 = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
     NodeAssert.equal(pruned2.status, 0, pruned2.stderr);
-    NodeAssert.equal(NodeFS.existsSync(NodePath.join(reportDir, "round-2/report-A.json")), false);
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(reportDir, "round-2")), false);
+    NodeAssert.equal(NodeFS.existsSync(summaryPath), true);
+
+    // Missing state with report files fails closed.
+    const stateMissingDir = makeTemp();
+    NodeFS.mkdirSync(NodePath.join(stateMissingDir, "round-1"), { recursive: true });
+    writeJson(
+      NodePath.join(stateMissingDir, "round-1/report-A.json"),
+      makeReport({ round: 1, dimension: "A", sha: SHA_A }),
+    );
+    const missingState = runCli([
+      "prune",
+      "--dir",
+      stateMissingDir,
+      "--state",
+      NodePath.join(scratch, "no-state.json"),
+    ]);
+    NodeAssert.notEqual(missingState.status, 0);
+    NodeAssert.match(missingState.stderr, /state is missing/);
   },
 );
 
@@ -1035,4 +1116,90 @@ NodeTest.test("error-summary emits only sanitized bounded error details", () => 
   NodeAssert.equal(result.stdout.includes(token), false);
   NodeAssert.equal(/Bearer\s+abcdefghijklmnopqrstuvwxyz123456/.test(result.stdout), false);
   NodeAssert.ok(result.stdout.length < 2000);
+});
+
+NodeTest.test(
+  "ANSI-split credentials are stripped before redaction and rejected in reports",
+  () => {
+    const scratch = makeTemp();
+    const rawDir = NodePath.join(scratch, "raw");
+    const outDir = NodePath.join(scratch, "out");
+    const secret = "sk-test-super-secret-api-key-123456";
+    const splitSecret = "sk-test-super-\u001b[31msecret-api-key-123456";
+    for (const dimension of DIMENSIONS) {
+      writeJson(
+        NodePath.join(rawDir, `report-${dimension}.json`),
+        makeReport({
+          dimension,
+          summary: dimension === "B" ? `found ${splitSecret}` : "clean",
+        }),
+      );
+    }
+    const sanitizeResult = runCli(
+      ["sanitize", "--raw-dir", rawDir, "--out-dir", outDir, "--sha", SHA_A, "--round", "1"],
+      { TRULYOPEN_AGENT_API_KEY: secret },
+    );
+    NodeAssert.notEqual(sanitizeResult.status, 0);
+    NodeAssert.match(sanitizeResult.stderr, /control characters/);
+    NodeAssert.equal(sanitizeResult.stderr.includes(secret), false);
+    NodeAssert.equal(sanitizeResult.stderr.includes("\u001b"), false);
+    if (NodeFS.existsSync(outDir)) {
+      NodeAssert.equal(NodeFS.readdirSync(outDir).length, 0);
+    }
+
+    const logDir = NodePath.join(scratch, "logs");
+    NodeFS.mkdirSync(logDir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(logDir, "agent-C.log"),
+      `Error: auth failed with ${splitSecret} and rate limit\n`,
+    );
+    const summary = runCli(["error-summary", "--raw-dir", logDir, "--round", "1"], {
+      TRULYOPEN_AGENT_API_KEY: secret,
+    });
+    NodeAssert.equal(summary.status, 0, summary.stderr);
+    NodeAssert.match(summary.stdout, /rate limit/);
+    NodeAssert.equal(summary.stdout.includes(secret), false);
+    NodeAssert.equal(summary.stdout.includes("secret-api-key-123456"), false);
+    NodeAssert.equal(summary.stdout.includes("\u001b"), false);
+  },
+);
+
+NodeTest.test("pending rounds are registered before audit and must match record-round", () => {
+  const scratch = makeTemp();
+  const stateFile = NodePath.join(scratch, "loop-state.json");
+  const reportRoot = NodePath.join(scratch, "audit-report");
+  const init = runCli(["init-state", "--state", stateFile, "--target", "5", "--max", "10"]);
+  NodeAssert.equal(init.status, 0, init.stderr);
+  const begin = runCli([
+    "begin-round",
+    "--state",
+    stateFile,
+    "--round",
+    "1",
+    "--sha",
+    SHA_A,
+    "--report-dir",
+    reportRoot,
+  ]);
+  NodeAssert.equal(begin.status, 0, begin.stderr);
+  const state = JSON.parse(NodeFS.readFileSync(stateFile, "utf8"));
+  NodeAssert.deepEqual(state.pending_round, { round: 1, audited_sha: SHA_A });
+  NodeAssert.deepEqual(
+    JSON.parse(NodeFS.readFileSync(NodePath.join(reportRoot, "index.json"), "utf8")),
+    state,
+  );
+  const duplicate = runCli([
+    "begin-round",
+    "--state",
+    stateFile,
+    "--round",
+    "1",
+    "--sha",
+    SHA_A,
+    "--report-dir",
+    reportRoot,
+  ]);
+  NodeAssert.notEqual(duplicate.status, 0);
+  const cleanup = runCli(["begin-round", "--state", stateFile, "--round", "2", "--sha", SHA_A]);
+  NodeAssert.notEqual(cleanup.status, 0);
 });

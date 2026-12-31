@@ -136,6 +136,13 @@ runs:
       shell: bash
       env:
         INSTALL_ARGS: ${{ inputs.install-args }}
+        BASH_ENV: ""
+        NODE_OPTIONS: ""
+        LD_PRELOAD: ""
+        GITHUB_ENV: ""
+        GITHUB_PATH: ""
+        GITHUB_OUTPUT: ""
+        GITHUB_STEP_SUMMARY: ""
       # Git Bash puts its GNU tar first, which reads C:\... as a remote host and
       # breaks postinstall scripts. INSTALL_ARGS is unquoted so each filter is its
       # own argument.

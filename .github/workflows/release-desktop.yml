@@ -98,6 +98,10 @@ on:
       release_channel:
         required: true
         type: string
+      automation_ref:
+        required: false
+        default: ""
+        type: string
       # Whether a `relay-client-tracing-config` artifact from the production
       # relay state is expected. PR previews carry no tracing config.
       relay_client_tracing:
@@ -193,6 +197,17 @@ jobs:
           git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Use verified dependency setup action
+        if: inputs.automation_ref != ''
+        shell: bash
+        env:
+          AUTOMATION_REF: ${{ inputs.automation_ref }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$AUTOMATION_REF"
+          git show FETCH_HEAD:.github/actions/setup-ci-deps/action.yml > .github/actions/setup-ci-deps/action.yml
 
       - uses: ./.github/actions/setup-apt-mirrors
         if: inputs.platform == 'linux'
@@ -338,6 +353,11 @@ jobs:
           save-pnpm-store: ${{ inputs.platform != 'mac' }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
+
+      - name: Restore candidate dependency setup action
+        if: always() && inputs.automation_ref != ''
+        shell: bash
+        run: git -c core.hooksPath=/dev/null checkout -- .github/actions/setup-ci-deps/action.yml
 
       # The CLI archive and the staged app install without a lockfile, so they
       # ask the registry about every package and fetch platform packages the
@@ -520,7 +540,7 @@ jobs:
         env:
           # The executable bundles the server again, so it needs the same stamp
           # as release.yml's JS bundle.
-          T3CODE_TELEMETRY_CHANNEL: ${{ github.repository == 'pingdotgg/t3code' && inputs.release_channel || 'preview' }}
+          T3CODE_TELEMETRY_CHANNEL: ${{ inputs.release_channel }}
         run: node apps/server/scripts/cli.ts build-exe --verbose ${{ inputs.platform == 'win' && format('--target win-{0}', inputs.arch) || '' }}
 
       - name: Import macOS signing certificate for the CLI archive

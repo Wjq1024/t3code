@@ -21,6 +21,10 @@ TRULYOPEN_WORKFLOW_FILE="${TRULYOPEN_WORKFLOW_FILE:-}" node --test \
   apps/desktop/src \
   apps/mobile/src \
   apps/mobile-nitro/src \
+  apps/marketing/src \
+  apps/marketing/scripts \
+  apps/docs \
+  apps/desktop/gnome-extension \
   packages/shared/src \
   packages/client-runtime/src \
   packages/client-runtime/stories \
@@ -66,4 +70,6 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   apps/mobile/src/features/cloud/linkEnvironment.test.ts \
   apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts \
   packages/ssh/src/tunnel.test.ts \
-  packages/provider-core/src/server/failure.test.ts
+  packages/provider-core/src/server/failure.test.ts \
+  apps/marketing/src/lib/releases.test.ts \
+  apps/marketing/src/lib/platform.test.ts

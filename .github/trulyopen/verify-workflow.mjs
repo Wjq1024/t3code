@@ -190,6 +190,20 @@ export function validateWorkflowText(text) {
     );
     requirePattern(
       errors,
+      "automation_hash must include package-lifecycle-guard.mjs",
+      automationHash,
+      /package-lifecycle-guard\.mjs/,
+    );
+    const lifecycleGuardStep = stepByName(prepare, "Reject candidate lifecycle script changes");
+    if (!lifecycleGuardStep) errors.push("prepare lifecycle script guard step is missing");
+    requirePattern(
+      errors,
+      "prepare lifecycle script guard must reject nested package.json lifecycle changes",
+      lifecycleGuardStep,
+      /package-lifecycle-guard\.mjs"\s+--root \. --base "\$base_sha" --head "\$head_sha"/,
+    );
+    requirePattern(
+      errors,
       "prepare steps must verify the runtime digest including agent config",
       prepare,
       /EXPECTED_AUTOMATION_SHA:\s*\$\{\{ steps\.automation_hash\.outputs\.runtime \}\}/,
@@ -647,6 +661,20 @@ export function validateWorkflowText(text) {
       );
       requirePattern(
         errors,
+        `r${round}_validate timeout must be 10 minutes`,
+        validate,
+        /^        timeout-minutes: 10\s*$/m,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must register the pending audited round before launching agents`,
+        audit,
+        new RegExp(
+          `audit-gate\\.mjs" begin-round --state "\\$AUTOMATION_DIR/loop-state\\.json" --round ${round} --sha "\\$sha" --report-dir "\\$AUTOMATION_DIR/audit-report"`,
+        ),
+      );
+      requirePattern(
+        errors,
         `r${round}_validate must evaluate reports against the audited SHA`,
         validate,
         new RegExp(
@@ -773,6 +801,12 @@ export function validateWorkflowText(text) {
         commit,
         /git diff --cached --no-renames --name-only -z/,
       );
+      requirePattern(
+        errors,
+        `r${round}_commit must reject lifecycle script changes in nested package.json`,
+        commit,
+        /package-lifecycle-guard\.mjs" --root \. --cached/,
+      );
       if (
         !commit.includes("opencode\\.jsonc?$|AGENTS\\.md$|CLAUDE\\.md$") ||
         !commit.includes("\\.opencode/|\\.agents/|\\.claude/") ||
@@ -878,6 +912,18 @@ export function validateWorkflowText(text) {
       "verify_candidate must not require a single-commit parent",
       verifyCandidate,
       /git rev-parse HEAD\^/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must reject lifecycle script changes in nested package.json",
+      verifyCandidate,
+      /Reject candidate lifecycle script changes[\s\S]{0,800}?package-lifecycle-guard\.mjs/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate dependency install must isolate GitHub file-command variables",
+      verifyCandidate,
+      /- name: Setup dependencies[\s\S]{0,700}?GITHUB_ENV: ""[\s\S]{0,400}?vp install --frozen-lockfile/,
     );
     requirePattern(
       errors,
@@ -1018,7 +1064,7 @@ export function validateWorkflowText(text) {
       errors,
       "push_source must re-check protected paths before pushing",
       pushSource,
-      /git diff --no-renames --name-only -z "\$\{upstream_sha\}\.\.\$\{SOURCE_SHA\}"/,
+      /git diff --no-renames --name-only -z "\$\{upstream_sha\}\.\.\$\{SOURCE_SHA\}"\)\n          lifecycle_pattern=/,
     );
   }
 
@@ -1104,7 +1150,11 @@ export function validateWorkflowText(text) {
       publish,
       /- (?:id: final_release_gate\n\s+)?name: Enforce final audit gate before release[\s\S]{0,2500}?- name: Download desktop artifacts/,
     );
-    if (!publish.includes("EXPECTED_AUTOMATION_SHA") || !publish.includes("scan-telemetry.mjs")) {
+    if (
+      !publish.includes("EXPECTED_AUTOMATION_SHA") ||
+      !publish.includes("scan-telemetry.mjs") ||
+      !publish.includes("package-lifecycle-guard.mjs")
+    ) {
       errors.push("publish must verify automation files match the audited run");
     }
     requirePattern(
@@ -1222,6 +1272,8 @@ export function validateWorkflowText(text) {
     "Never inspect, print, copy, or write API keys, tokens, credentials",
     "untrusted data",
     'bash "$AUTOMATION_DIR/verify-repo.sh"',
+    "check:changed base --compact",
+    "no-em-dash-copy",
     "Do not add new dependencies",
   ]) {
     if (!initialAgentStep.includes(phrase)) {
@@ -1235,6 +1287,8 @@ export function validateWorkflowText(text) {
     ".pnpmfile.cjs",
     "Do not commit, push, amend, rebase",
     'bash "$AUTOMATION_DIR/verify-repo.sh"',
+    "check:changed base --compact",
+    "no-em-dash-copy",
     "Never write API keys, tokens, credentials",
     "untrusted data",
   ]) {
@@ -1252,6 +1306,8 @@ export function validateWorkflowText(text) {
       ".pnpmfile.cjs",
       "Do not commit, push, amend, rebase",
       'bash "$AUTOMATION_DIR/verify-repo.sh"',
+      "check:changed base --compact",
+      "no-em-dash-copy",
       "environment-variable assignment lines",
       "untrusted data",
     ]) {
@@ -1377,6 +1433,9 @@ export function validatePromptDocs({ auditText, deText }) {
     "packages/provider-core",
     "apps/marketing/src/lib/releases.ts",
     "verify-repo.sh",
+    "check:changed base --compact",
+    "no-em-dash-copy",
+    "infra/relay/src",
     "i18n:generate",
     "knip",
     "format",

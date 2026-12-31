@@ -357,6 +357,8 @@ cd ../mobile
 
 Then translate any new/changed keys in every `apps/*/src/i18n/translations/*.json` file.
 `verify-repo.sh` runs `node scripts/i18n-check.ts apps/web apps/mobile apps/desktop`.
+The copy lint rule `t3code/no-em-dash-copy` forbids em dashes in user-facing copy and
+translations; use a period, comma, colon or parentheses instead.
 Do not use `vp fmt` on the whole repo; only format the files you changed (or let the workflow's
 format check tell you which files need it).
 
@@ -469,10 +471,19 @@ files, or scripts outside the allowlist):
   make fork recipes/tests coherent with fork release publication.
 - `docs/operations/05_relay-observability.md`, `docs/internals/08_product-analytics.md`,
   `docs/README.md`, `.env.example` and related stale telemetry docs: update/remove removed
-  telemetry references. If a finding only concerns a protected path (for example `.github/**` or
-  `.env.example`) and cannot be fixed under the allowlist, report it accurately; low findings may
-  be `retained` with a factual justification, while high/blocker findings must be fixed or
-  reported as real.
+  telemetry references. `docs/README.md` must not label the privacy page "Product usage data",
+  and internal docs must not describe active PostHog/Axiom tiers, deleted analytics modules, or
+  mobile `expo-observe` telemetry as current behavior. If a finding only concerns a protected path
+  (for example `.github/**` or `.env.example`) and cannot be fixed under the allowlist, report it
+  accurately; low findings may be `retained` with a factual justification, while high/blocker
+  findings must be fixed or reported as real.
+- `infra/relay/src`: remove remaining mobile/relay OTLP trace environment names
+  (`T3CODE_MOBILE_OTLP_TRACES`, `T3CODE_RELAY_CLIENT_OTLP_TRACES`) and Axiom mobile telemetry
+  forwarding/headers while keeping relay auth/connect plumbing that trulyopen needs. Native
+  mobile directories `apps/mobile/modules`, `apps/mobile-nitro/ios` and `apps/mobile-nitro/android`
+  must also contain no analytics device/surface query identifiers. Marketing tests
+  `apps/marketing/src/lib/releases.test.ts` and `platform.test.ts` are part of the verification
+  suite.
 
 ## Verification (required before finishing)
 
@@ -480,15 +491,19 @@ Run the full verification suite from the repository root and fix every failure:
 
 ```bash
 bash "$TRULYOPEN_VERIFY_REPO_SCRIPT" . "$TRULYOPEN_VERIFY_SCRIPT"
+pnpm_config_registry=https://registry.npmjs.org ./node_modules/.bin/vp run check:changed base --compact
 ```
 
-The script also runs the release-workflow static/audit-gate tests from the automation directory.
-If the script path is unavailable, run the same steps manually:
+The first command runs the release-workflow static/audit-gate tests from the automation
+directory, verify.mjs, type/lint checks, i18n, knip, formatting and focused tests. The second
+runs every gate selected by the changed files, including browser tests (Chromium is installed in
+the release runner) and copy lint rules such as `no-em-dash-copy`. Fix every failure in both
+suites before finishing. If the script path is unavailable, run the same steps manually:
 
 ```bash
 node "$TRULYOPEN_VERIFY_SCRIPT" --root .
 node --test "${TRULYOPEN_VERIFY_SCRIPT%/*}/audit-gate.test.mjs" "${TRULYOPEN_VERIFY_SCRIPT%/*}/verify-workflow.test.mjs"
-./node_modules/.bin/vp run check apps/server/src apps/server/testkit apps/server/stories apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src packages/shared/src packages/client-runtime/src packages/client-runtime/stories packages/client-runtime/testkit packages/contracts/src packages/ssh/src packages/provider-core/src infra/relay/src scripts apps/server/vite.config.ts apps/web/vite.config.ts apps/desktop/vite.config.ts
+./node_modules/.bin/vp run check apps/server/src apps/server/testkit apps/server/stories apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src apps/marketing/src apps/marketing/scripts apps/docs apps/desktop/gnome-extension packages/shared/src packages/client-runtime/src packages/client-runtime/stories packages/client-runtime/testkit packages/contracts/src packages/ssh/src packages/provider-core/src infra/relay/src scripts apps/server/vite.config.ts apps/web/vite.config.ts apps/desktop/vite.config.ts
 node scripts/i18n-check.ts apps/web apps/mobile apps/desktop
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
@@ -522,7 +537,9 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   apps/mobile/src/features/cloud/linkEnvironment.test.ts \
   apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts \
   packages/ssh/src/tunnel.test.ts \
-  packages/provider-core/src/server/failure.test.ts
+  packages/provider-core/src/server/failure.test.ts \
+  apps/marketing/src/lib/releases.test.ts \
+  apps/marketing/src/lib/platform.test.ts
 ```
 
 If a check reports formatting, run `./node_modules/.bin/vp fmt <files-it-listed>` and re-run.

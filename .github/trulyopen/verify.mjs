@@ -43,6 +43,10 @@ const scanDirs = [
   "apps/mobile-nitro/src",
   "apps/mobile-nitro/scripts",
   "apps/marketing/src",
+  "apps/marketing/scripts",
+  "apps/desktop/gnome-extension",
+  "apps/docs",
+  "infra/relay/src",
 ];
 const packagesRoot = abs("packages");
 if (NodeFS.existsSync(packagesRoot)) {
@@ -88,9 +92,6 @@ function shouldScan(relPath, name) {
   ) {
     return false;
   }
-  // Legal policy prose legitimately references third-party privacy policies by name;
-  // stale policy content is reviewed by the audit loop rather than scanned as code.
-  if (relPath === "apps/marketing/src/pages/privacy-policy.astro") return false;
   const dot = name.lastIndexOf(".");
   return dot !== -1 && codeExtensions.has(name.slice(dot));
 }
@@ -148,8 +149,9 @@ function walkNative(relDir) {
 }
 const nativeFiles = [
   ...walkNative("apps/mobile-nitro/Modules"),
-  ...walkNative("apps/mobile/ios"),
-  ...walkNative("apps/mobile/android"),
+  ...walkNative("apps/mobile-nitro/ios"),
+  ...walkNative("apps/mobile-nitro/android"),
+  ...walkNative("apps/mobile/modules"),
 ];
 const scanned = [];
 for (const dir of scanDirs) scanned.push(...walk(dir));
@@ -255,6 +257,10 @@ function expectAbsent(rel, patterns, check) {
   for (const [label, re] of patterns) {
     if (re.test(text)) fail(check, `${rel} still contains ${label}`);
   }
+}
+function expectAbsentIfPresent(rel, patterns, check) {
+  if (!NodeFS.existsSync(abs(rel))) return;
+  expectAbsent(rel, patterns, check);
 }
 function expectPresent(rel, re, check, label) {
   if (!NodeFS.existsSync(abs(rel))) {
@@ -977,14 +983,47 @@ for (const rel of [
   "README.md",
   "docs/user/install.md",
   "docs/user/cli.md",
+  "docs/user/updating.md",
+  "docs/user/triage.md",
   "apps/marketing/src/pages/[...locale]/download.astro",
+  "apps/marketing/src/components/home/DownloadButtons.astro",
+  "apps/marketing/src/lib/releases.ts",
+  "apps/marketing/src/lib/site.ts",
+  "apps/marketing/src/pages/llms.txt.ts",
+  "apps/docs/blume.config.ts",
 ]) {
   expectAbsent(
     rel,
     [
       ["upstream installer/download link", /t3\.codes\/(?:install|download)/],
       ["upstream repository link", /pingdotgg\/t3code/],
-      ["upstream npx package", /npx t3@/],
+      ["upstream npx package", /\bnpx\s+t3(?:@|\b)/],
+      ["upstream npm global package", /\bnpm\s+(?:install|i)\s+(?:-g\s+)?t3(?:@|\b)/],
+    ],
+    "fork-docs-links",
+  );
+}
+for (const rel of [
+  "apps/web/src/hooks/useStartTriage.ts",
+  "apps/web/src/lib/bootError.ts",
+  "apps/web/src/versionSkew.ts",
+  "apps/server/src/serverOwnership.ts",
+  "apps/server/src/cli/pair.ts",
+  "apps/server/src/cli/install.ts",
+  "apps/server/src/preview/ServerBrowserStream.ts",
+  "apps/server/src/triage/triagePrompt.ts",
+  "packages/client-runtime/src/preview/serverBrowserStream.ts",
+  "apps/desktop/src/backend/DesktopHomeOwner.ts",
+  "apps/desktop/src/wsl/DesktopWslBackend.ts",
+  "apps/mobile/src/features/triage/useStartTriage.ts",
+  "apps/mobile-nitro/src/features/triage/useStartTriage.ts",
+  "apps/web/src/components/settings/MobileAppSettingsRow.tsx",
+]) {
+  expectAbsent(
+    rel,
+    [
+      ["upstream npx package guidance", /\bnpx\s+t3(?:@|\b)/],
+      ["upstream installer/download link", /t3\.codes\/(?:install|download)/],
     ],
     "fork-docs-links",
   );
@@ -1005,13 +1044,64 @@ expectPresent(
   "docs-telemetry",
   "OTLP export heading anchor",
 );
-for (const rel of ["docs/user/faq.md", "docs/user/README.md", "docs/user/managed-policy.md"]) {
+for (const rel of [
+  "docs/user/faq.md",
+  "docs/user/README.md",
+  "docs/user/managed-policy.md",
+  "docs/README.md",
+]) {
   expectAbsent(
     rel,
     [["stale telemetry copy", /Product usage data|product usage data|telemetry opt-outs/i]],
     "docs-telemetry",
   );
 }
+expectAbsent(
+  "apps/marketing/src/pages/privacy-policy.astro",
+  [
+    ["stale analytics processor", /PostHog|Axiom|posthog\.com|api\.axiom\.co/i],
+    [
+      "stale telemetry tiers or usage claims",
+      /Product usage data|three telemetry levels|telemetry levels|Minimal[\s\S]*Full/,
+    ],
+    [
+      "stale mobile crash or connection claims",
+      /sends crash and error reports|connection traces|Send crash reports|Send connection traces/i,
+    ],
+    [
+      "stale telemetry switch copy",
+      /Privacy &amp; telemetry|Privacy & telemetry|T3CODE_TELEMETRY_ENABLED/,
+    ],
+  ],
+  "privacy-policy",
+);
+expectPresent(
+  "apps/marketing/src/pages/privacy-policy.astro",
+  /privacy/i,
+  "privacy-policy",
+  "privacy policy copy",
+);
+for (const rel of [
+  "apps/web/src/legalLinks.ts",
+  "apps/mobile/src/features/settings/lib/legal-document-url.ts",
+]) {
+  expectAbsent(rel, [["upstream t3.codes legal target", /t3\.codes/]], "privacy-policy");
+}
+expectAbsentIfPresent(
+  "docs/internals/08_product-analytics.md",
+  [
+    [
+      "stale internal analytics claims",
+      /telemetryFleet\.logic\.ts|HealthTelemetry\.ts|telemetryId\.ts|T3CODE_TELEMETRY_ENABLED|Fleet sync only lowers|posts batches to/,
+    ],
+  ],
+  "docs-telemetry",
+);
+expectAbsentIfPresent(
+  "docs/operations/05_relay-observability.md",
+  [["stale mobile telemetry claims", /expo-observe|mobileTelemetry|mobile app sends/i]],
+  "docs-telemetry",
+);
 expectPresent(
   "apps/server/src/policy/policyTemplates.ts",
   /id:\s*["']Telemetry["'][\s\S]{0,600}?(?:ignored in trulyopen|no effect)/i,
@@ -1074,6 +1164,8 @@ for (const rel of [
   "verify-workflow.mjs",
   "audit-gate.test.mjs",
   "verify-workflow.test.mjs",
+  "scan-telemetry.mjs",
+  "package-lifecycle-guard.mjs",
   "README.md",
   "DE-TELEMETRY.md",
 ]) {

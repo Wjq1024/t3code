@@ -37,6 +37,68 @@ const CREDENTIAL_PATTERNS = [
   ["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
 ];
 
+const ANSI_ESCAPE_RE =
+  /(?:\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)|\u009b[0-?]*[ -/]*[@-~])/g;
+const FORBIDDEN_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+const ZERO_WIDTH_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const REPORT_KEYS = new Set([
+  "round",
+  "dimension",
+  "candidate_sha",
+  "status",
+  "summary",
+  "verification",
+  "findings",
+]);
+const FINDING_KEYS = new Set(["severity", "status", "summary", "evidence", "justification", "fix"]);
+
+const stripTerminalControls = (value) =>
+  String(value).replace(ANSI_ESCAPE_RE, "").replace(/\r/g, "").replace(FORBIDDEN_CONTROL_RE, "");
+const normalizeForSecretScan = (value) => stripTerminalControls(value).replace(ZERO_WIDTH_RE, "");
+const assertNoControlCharacters = (value, label) => {
+  if (typeof value === "string") {
+    if (ANSI_ESCAPE_RE.test(value) || FORBIDDEN_CONTROL_RE.test(value)) {
+      throw new Error(`${label} contains control characters`);
+    }
+    ANSI_ESCAPE_RE.lastIndex = 0;
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => assertNoControlCharacters(entry, `${label}[${index}]`));
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, entry] of Object.entries(value)) {
+      if (ANSI_ESCAPE_RE.test(key) || FORBIDDEN_CONTROL_RE.test(key)) {
+        throw new Error(`${label} contains control characters in a field name`);
+      }
+      ANSI_ESCAPE_RE.lastIndex = 0;
+      assertNoControlCharacters(entry, `${label}.${key}`);
+    }
+  }
+};
+const sortedJson = (value) => {
+  const sort = (entry) => {
+    if (Array.isArray(entry)) return entry.map(sort);
+    if (entry && typeof entry === "object") {
+      return Object.fromEntries(
+        Object.keys(entry)
+          .sort()
+          .map((key) => [key, sort(entry[key])]),
+      );
+    }
+    return entry;
+  };
+  return JSON.stringify(sort(value));
+};
+const deepEqualJson = (left, right) => sortedJson(left) === sortedJson(right);
+const atomicWriteText = (file, value) => {
+  NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+  const temp = `${file}.tmp-${process.pid}`;
+  NodeFS.writeFileSync(temp, value);
+  NodeFS.renameSync(temp, file);
+};
+
 const parseArgs = (argv) => {
   const out = {};
   for (let i = 3; i < argv.length; i += 1) {
@@ -110,9 +172,14 @@ const scrubEnvValue = (value) => {
 };
 const findCredentialMaterial = (value, secret) => {
   if (typeof value === "string") {
-    if (secret && secret.length >= 8 && value.includes(secret)) return "protected API key";
-    for (const [label, pattern] of CREDENTIAL_PATTERNS) {
-      if (pattern.test(value)) return label;
+    const candidates = [value, normalizeForSecretScan(value)];
+    for (const candidate of candidates) {
+      if (secret && secret.length >= 8 && candidate.includes(secret)) {
+        return "protected API key";
+      }
+      for (const [label, pattern] of CREDENTIAL_PATTERNS) {
+        if (pattern.test(candidate)) return label;
+      }
     }
     return null;
   }
@@ -152,7 +219,7 @@ const extractJson = (raw) => {
 };
 
 const redactString = (value, secret) => {
-  let text = scrubEnvAssignments(value);
+  let text = scrubEnvAssignments(normalizeForSecretScan(value));
   if (secret) text = text.split(secret).join("[REDACTED_API_KEY]");
   text = text
     .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, "[REDACTED_TOKEN]")
@@ -188,6 +255,10 @@ const stringField = (
     if (required) errors.push(`${label} must be a string`);
     return "";
   }
+  if (FORBIDDEN_CONTROL_RE.test(value) || ANSI_ESCAPE_RE.test(value)) {
+    errors.push(`${label} contains control characters`);
+  }
+  ANSI_ESCAPE_RE.lastIndex = 0;
   const text = value.trim();
   if (!allowEmpty && text.length === 0 && required) errors.push(`${label} must not be empty`);
   if (text.length > max) errors.push(`${label} exceeds ${max} characters`);
@@ -205,6 +276,9 @@ export function validateReport(input, expected) {
   const errors = [];
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { errors: ["report must be a JSON object"], issuesFound: false };
+  }
+  for (const key of Object.keys(input)) {
+    if (!REPORT_KEYS.has(key)) errors.push(`report contains unsupported field ${key}`);
   }
   if (!Number.isInteger(input.round) || input.round !== expected.round) {
     errors.push(`round must be ${expected.round}`);
@@ -234,6 +308,9 @@ export function validateReport(input, expected) {
       if (!finding || typeof finding !== "object" || Array.isArray(finding)) {
         errors.push(`${prefix} must be an object`);
         return;
+      }
+      for (const key of Object.keys(finding)) {
+        if (!FINDING_KEYS.has(key)) errors.push(`${prefix} contains unsupported field ${key}`);
       }
       const severity = finding.severity;
       if (!SEVERITIES.has(severity)) errors.push(`${prefix}.severity is invalid`);
@@ -292,6 +369,157 @@ export function validateReport(input, expected) {
   };
 }
 
+const computeIssuesFound = (reports) =>
+  reports.some((report) => report.findings.some((finding) => finding.status === "real"));
+
+const buildSummaryObject = (reportsInput, round, sha) => {
+  const reports = DIMENSIONS.map((dimension) =>
+    reportsInput.find((report) => report.dimension === dimension),
+  );
+  if (reports.some((report) => !report))
+    throw new Error("summary requires all four dimension reports");
+  const issuesFound = computeIssuesFound(reports);
+  const realFindings = reports.flatMap((report) =>
+    report.findings
+      .filter((finding) => finding.status === "real")
+      .map((finding) => ({ dimension: report.dimension, ...finding })),
+  );
+  const retained = reports.flatMap((report) =>
+    report.findings
+      .filter((finding) => finding.status === "retained")
+      .map((finding) => ({ dimension: report.dimension, ...finding })),
+  );
+  return {
+    round,
+    candidate_sha: sha,
+    dimensions: reports.map((report) => ({
+      dimension: report.dimension,
+      status: report.status,
+      findings: report.findings.length,
+    })),
+    issues_found: issuesFound,
+    real_findings: realFindings.length,
+    retained_findings: retained.length,
+    summary: reports.map((report) => ({ dimension: report.dimension, summary: report.summary })),
+  };
+};
+
+const buildSummaryMarkdown = (reportsInput, round, sha, repairSummary) => {
+  const reports = DIMENSIONS.map((dimension) =>
+    reportsInput.find((report) => report.dimension === dimension),
+  );
+  if (reports.some((report) => !report))
+    throw new Error("summary requires all four dimension reports");
+  const issuesFound = computeIssuesFound(reports);
+  const realFindings = reports.flatMap((report) =>
+    report.findings
+      .filter((finding) => finding.status === "real")
+      .map((finding) => ({ dimension: report.dimension, ...finding })),
+  );
+  const retained = reports.flatMap((report) =>
+    report.findings
+      .filter((finding) => finding.status === "retained")
+      .map((finding) => ({ dimension: report.dimension, ...finding })),
+  );
+  const lines = [
+    `# Audit round ${round} — candidate ${sha}`,
+    "",
+    "## Result",
+    "",
+    `- issues_found: ${issuesFound ? "true" : "false"}`,
+    `- real_findings: ${realFindings.length}`,
+    `- retained_findings: ${retained.length}`,
+    "",
+    "## Dimension summaries",
+    "",
+    ...reports.flatMap((report) => [
+      `### ${report.dimension}`,
+      "",
+      report.summary,
+      "",
+      ...report.verification.map((entry) => `- ${entry}`),
+      "",
+    ]),
+    "## Real findings",
+    "",
+    ...(realFindings.length === 0
+      ? ["None.", ""]
+      : realFindings.flatMap((finding) => [
+          `- [${finding.severity}] ${finding.summary} (${finding.dimension})`,
+          `  - evidence: ${finding.evidence}`,
+          "",
+        ])),
+    "## Retained findings",
+    "",
+    ...(retained.length === 0
+      ? ["None.", ""]
+      : retained.flatMap((finding) => [
+          `- [${finding.severity}] ${finding.summary} (${finding.dimension})`,
+          `  - evidence: ${finding.evidence}`,
+          `  - justification: ${finding.justification}`,
+          "",
+        ])),
+  ];
+  if (repairSummary) {
+    lines.push(
+      "",
+      "## Repair summary",
+      "",
+      `- repair commit: ${repairSummary.commit}`,
+      `- changed files count: ${repairSummary.changed_file_count}`,
+      "",
+    );
+  }
+  return `${lines.join("\n")}\n`;
+};
+
+const commandInitState = (args) => {
+  const stateFile = requiredArg(args, "state");
+  const target = Number(requiredArg(args, "target"));
+  const max = Number(requiredArg(args, "max"));
+  if (!Number.isInteger(target) || target < MIN_AUDIT_ROUNDS) {
+    throw new Error(`target audit rounds must be at least ${MIN_AUDIT_ROUNDS}`);
+  }
+  if (target > MAX_TARGET_ROUNDS) {
+    throw new Error(`target audit rounds must not exceed ${MAX_TARGET_ROUNDS}`);
+  }
+  if (!Number.isInteger(max) || max < target || max > MAX_AUDIT_ROUNDS) {
+    throw new Error("invalid audit max rounds");
+  }
+  atomicWriteText(stateFile, `${JSON.stringify(initialState(target, max), null, 2)}\n`);
+};
+
+const commandBeginRound = (args) => {
+  const stateFile = requiredArg(args, "state");
+  const round = Number(requiredArg(args, "round"));
+  const sha = requiredArg(args, "sha");
+  const reportRoot = args["report-dir"];
+  if (!Number.isInteger(round) || round < 1) throw new Error("invalid --round");
+  if (!SHA_RE.test(sha)) throw new Error("invalid --sha");
+  const state = readState(stateFile);
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    throw new Error("audit loop state is missing or invalid");
+  }
+  if (state.passed || state.stopped) throw new Error("audit loop already stopped");
+  if (state.pending_round !== undefined && state.pending_round !== null) {
+    throw new Error("audit loop already has a pending round");
+  }
+  if (round !== state.rounds_completed + 1) {
+    throw new Error(`unexpected audit round ${round}; expected ${state.rounds_completed + 1}`);
+  }
+  const previous = Array.isArray(state.history)
+    ? state.history[state.history.length - 1]
+    : undefined;
+  if (previous && previous.head_sha !== sha) {
+    throw new Error(`audit round ${round} does not start from the previous candidate`);
+  }
+  const next = { ...state, pending_round: { round, audited_sha: sha } };
+  atomicWriteText(stateFile, `${JSON.stringify(next, null, 2)}\n`);
+  if (reportRoot) {
+    atomicWriteText(NodePath.join(reportRoot, "index.json"), `${JSON.stringify(next, null, 2)}\n`);
+  }
+};
+
 const commandSanitize = (args) => {
   const rawDir = requiredArg(args, "raw-dir");
   const outDir = requiredArg(args, "out-dir");
@@ -306,6 +534,7 @@ const commandSanitize = (args) => {
     const rawFile = NodePath.join(rawDir, `report-${dimension}.json`);
     try {
       const rawParsed = readReportFile(rawFile);
+      assertNoControlCharacters(rawParsed, `report-${dimension}`);
       const scrubbed = scrubEnvValue(rawParsed);
       const credential = findCredentialMaterial(scrubbed, secret);
       if (credential) {
@@ -364,6 +593,7 @@ export function initialState(target, max) {
     last_round_clean: false,
     passed: false,
     stopped: false,
+    pending_round: null,
     history: [],
   };
 }
@@ -383,6 +613,16 @@ export function recordRound(stateInput, input) {
     throw new Error("audit round target/max changed during a run");
   }
   if (state.passed || state.stopped) throw new Error("audit loop already stopped");
+  if (state.pending_round !== undefined && state.pending_round !== null) {
+    if (
+      !state.pending_round ||
+      typeof state.pending_round !== "object" ||
+      state.pending_round.round !== input.round ||
+      state.pending_round.audited_sha !== input.auditedSha
+    ) {
+      throw new Error(`audit round ${input.round} does not match the pending audited round`);
+    }
+  }
   if (!Number.isInteger(input.round) || input.round !== state.rounds_completed + 1) {
     throw new Error(
       `unexpected audit round ${input.round}; expected ${state.rounds_completed + 1}`,
@@ -411,6 +651,7 @@ export function recordRound(stateInput, input) {
   state.rounds_completed = input.round;
   state.last_audited_sha = input.auditedSha;
   state.last_head_sha = input.head;
+  state.pending_round = null;
   const entry = {
     round: input.round,
     audited_sha: input.auditedSha,
@@ -452,6 +693,9 @@ export function finalGate(state, head, reportRoot) {
   }
   if (!SHA_RE.test(head)) errors.push("final head must be a 40-character commit SHA");
   if (state.stopped !== true || state.passed !== true) errors.push("audit loop did not pass");
+  if (state.pending_round !== undefined && state.pending_round !== null) {
+    errors.push("audit loop has an unfinalized pending round");
+  }
   if (!state.last_round_clean) errors.push("final audit round was not clean");
   if (!Number.isInteger(state.target) || state.target < MIN_AUDIT_ROUNDS) {
     errors.push(`target audit rounds must be at least ${MIN_AUDIT_ROUNDS}`);
@@ -636,9 +880,7 @@ const commandEvaluate = (args) => {
     }
   }
   if (errors.length > 0) throw new Error(errors.join("\n"));
-  const issuesFound = reports.some((report) =>
-    report.findings.some((finding) => finding.status === "real"),
-  );
+  const issuesFound = computeIssuesFound(reports);
   // Keep status and findings consistent.
   for (const report of reports) {
     const hasReal = report.findings.some((finding) => finding.status === "real");
@@ -654,65 +896,15 @@ const commandEvaluate = (args) => {
       .filter((finding) => finding.status === "real")
       .map((finding) => ({ dimension: report.dimension, ...finding })),
   );
-  const retained = reports.flatMap((report) =>
-    report.findings
-      .filter((finding) => finding.status === "retained")
-      .map((finding) => ({ dimension: report.dimension, ...finding })),
+  const summary = buildSummaryObject(reports, round, sha);
+  atomicWriteText(
+    NodePath.join(summaryDir, "summary.json"),
+    `${JSON.stringify(summary, null, 2)}\n`,
   );
-  const summary = {
-    round,
-    candidate_sha: sha,
-    dimensions: reports.map((report) => ({
-      dimension: report.dimension,
-      status: report.status,
-      findings: report.findings.length,
-    })),
-    issues_found: issuesFound,
-    real_findings: realFindings.length,
-    retained_findings: retained.length,
-    summary: reports.map((report) => ({ dimension: report.dimension, summary: report.summary })),
-  };
-  writeText(NodePath.join(summaryDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
-  const lines = [
-    `# Audit round ${round} — candidate ${sha}`,
-    "",
-    "## Result",
-    "",
-    `- issues_found: ${issuesFound ? "true" : "false"}`,
-    `- real_findings: ${realFindings.length}`,
-    `- retained_findings: ${retained.length}`,
-    "",
-    "## Dimension summaries",
-    "",
-    ...reports.flatMap((report) => [
-      `### ${report.dimension}`,
-      "",
-      report.summary,
-      "",
-      ...report.verification.map((entry) => `- ${entry}`),
-      "",
-    ]),
-    "## Real findings",
-    "",
-    ...(realFindings.length === 0
-      ? ["None.", ""]
-      : realFindings.flatMap((finding) => [
-          `- [${finding.severity}] ${finding.summary} (${finding.dimension})`,
-          `  - evidence: ${finding.evidence}`,
-          "",
-        ])),
-    "## Retained findings",
-    "",
-    ...(retained.length === 0
-      ? ["None.", ""]
-      : retained.flatMap((finding) => [
-          `- [${finding.severity}] ${finding.summary} (${finding.dimension})`,
-          `  - evidence: ${finding.evidence}`,
-          `  - justification: ${finding.justification}`,
-          "",
-        ])),
-  ];
-  writeText(NodePath.join(summaryDir, "summary.md"), `${lines.join("\n")}\n`);
+  atomicWriteText(
+    NodePath.join(summaryDir, "summary.md"),
+    buildSummaryMarkdown(reports, round, sha),
+  );
   const findingLines = [
     `Audit round ${round} found ${realFindings.length} real issue(s) on candidate ${sha}.`,
     "",
@@ -757,22 +949,30 @@ const commandRecordRound = (args) => {
   }
   const roundDir = NodePath.join(reportRoot, `round-${round}`);
   let repairSummary;
+  const validatedReports = [];
+  for (const dimension of DIMENSIONS) {
+    const report = validateReport(
+      readReportFile(NodePath.join(roundDir, `report-${dimension}.json`)),
+      {
+        sha: auditedSha,
+        round,
+        dimension,
+      },
+    );
+    if (report.errors.length > 0) {
+      throw new Error(`round ${round} report-${dimension}: ${report.errors.join("; ")}`);
+    }
+    validatedReports.push(report.report);
+  }
   if (issuesFound) {
     if (!SHA_RE.test(auditedSha) || !SHA_RE.test(head))
       throw new Error("invalid SHA for repair summary");
     const fixedFindings = [];
-    for (const dimension of DIMENSIONS) {
-      const report = validateReport(
-        readReportFile(NodePath.join(roundDir, `report-${dimension}.json`)),
-        { sha: auditedSha, round, dimension },
-      );
-      if (report.errors.length > 0) {
-        throw new Error(`round ${round} report-${dimension}: ${report.errors.join("; ")}`);
-      }
-      for (const finding of report.report.findings) {
+    for (const report of validatedReports) {
+      for (const finding of report.findings) {
         if (finding.status === "real") {
           fixedFindings.push({
-            dimension,
+            dimension: report.dimension,
             severity: finding.severity,
             summary: finding.summary,
             ...(finding.fix ? { suggested_fix: finding.fix } : {}),
@@ -807,26 +1007,21 @@ const commandRecordRound = (args) => {
     issuesFound,
     ...(repairSummary ? { repairSummary } : {}),
   });
-  writeText(stateFile, `${JSON.stringify(result.state, null, 2)}\n`);
-  writeText(NodePath.join(reportRoot, "index.json"), `${JSON.stringify(result.state, null, 2)}\n`);
+  atomicWriteText(stateFile, `${JSON.stringify(result.state, null, 2)}\n`);
+  atomicWriteText(
+    NodePath.join(reportRoot, "index.json"),
+    `${JSON.stringify(result.state, null, 2)}\n`,
+  );
   if (repairSummary) {
     const safeRepair = sanitizeValue(repairSummary, process.env.TRULYOPEN_AGENT_API_KEY ?? "");
-    writeText(
+    atomicWriteText(
       NodePath.join(roundDir, "repair-summary.json"),
       `${JSON.stringify(safeRepair, null, 2)}\n`,
     );
-    const summaryPath = NodePath.join(roundDir, "summary.md");
-    if (NodeFS.existsSync(summaryPath)) {
-      const repairLines = [
-        "",
-        "## Repair summary",
-        "",
-        `- repair commit: ${safeRepair.commit}`,
-        `- changed files count: ${safeRepair.changed_file_count}`,
-        "",
-      ];
-      NodeFS.appendFileSync(summaryPath, repairLines.join("\n"));
-    }
+    atomicWriteText(
+      NodePath.join(roundDir, "summary.md"),
+      buildSummaryMarkdown(validatedReports, round, auditedSha, safeRepair),
+    );
   }
   appendGithubOutput(githubOutput, {
     continue: result.continueLoop ? "true" : "false",
@@ -843,9 +1038,15 @@ const RAW_ENV_DUMP_RE =
 
 const assertSafeOutputValue = (value, label) => {
   if (typeof value === "string") {
+    if (FORBIDDEN_CONTROL_RE.test(value) || ANSI_ESCAPE_RE.test(value)) {
+      throw new Error(`${label} contains control characters`);
+    }
+    ANSI_ESCAPE_RE.lastIndex = 0;
     const credential = findCredentialMaterial(value, "");
     if (credential) throw new Error(`${label} contains credential material (${credential})`);
-    if (RAW_ENV_DUMP_RE.test(value)) throw new Error(`${label} contains an environment assignment`);
+    if (RAW_ENV_DUMP_RE.test(normalizeForSecretScan(value))) {
+      throw new Error(`${label} contains an environment assignment`);
+    }
     return;
   }
   if (Array.isArray(value)) {
@@ -854,6 +1055,10 @@ const assertSafeOutputValue = (value, label) => {
   }
   if (value && typeof value === "object") {
     for (const [key, entry] of Object.entries(value)) {
+      if (FORBIDDEN_CONTROL_RE.test(key) || ANSI_ESCAPE_RE.test(key)) {
+        throw new Error(`${label} contains control characters in a field name`);
+      }
+      ANSI_ESCAPE_RE.lastIndex = 0;
       assertSafeOutputValue(entry, `${label}.${key}`);
     }
   }
@@ -874,111 +1079,230 @@ const readPrunedJson = (full, label) => {
   return parsed;
 };
 
-const validatePrunedReportFile = (rel, full, state) => {
-  const history = new Map(
-    (Array.isArray(state?.history) ? state.history : []).map((entry) => [entry.round, entry]),
+const readPrunedText = (full, label) => {
+  const stat = NodeFS.lstatSync(full);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_REPORT_BYTES) {
+    throw new Error(`${label} is not a regular report file under ${MAX_REPORT_BYTES} bytes`);
+  }
+  const text = NodeFS.readFileSync(full, "utf8");
+  assertSafeOutputValue(text, label);
+  return text;
+};
+
+const assertExactKeys = (value, expectedKeys, label) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${label} must be a JSON object`);
+  }
+  const actual = Object.keys(value).sort();
+  const expected = [...expectedKeys].sort();
+  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
+    throw new Error(`${label} contains unsupported or missing fields`);
+  }
+};
+
+const validatePruneState = (state) => {
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    throw new Error("audit loop state is invalid");
+  }
+  if (!Array.isArray(state.history)) throw new Error("audit loop state history is invalid");
+  if (
+    !Number.isInteger(state.rounds_completed) ||
+    state.rounds_completed < 0 ||
+    state.history.length !== state.rounds_completed
+  ) {
+    throw new Error("audit loop state rounds/history is inconsistent");
+  }
+  state.history.forEach((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`audit loop state history[${index}] is invalid`);
+    }
+    if (entry.round !== index + 1)
+      throw new Error(`audit loop state history[${index}].round is invalid`);
+    if (!SHA_RE.test(entry.audited_sha) || !SHA_RE.test(entry.head_sha)) {
+      throw new Error(`audit loop state history[${index}] has an invalid SHA`);
+    }
+    if (typeof entry.issues_found !== "boolean") {
+      throw new Error(`audit loop state history[${index}].issues_found is invalid`);
+    }
+  });
+  if (state.pending_round !== undefined && state.pending_round !== null) {
+    const pending = state.pending_round;
+    assertExactKeys(pending, ["round", "audited_sha"], "audit loop pending_round");
+    if (pending.round !== state.rounds_completed + 1) {
+      throw new Error("audit loop pending round is out of sequence");
+    }
+    if (!SHA_RE.test(pending.audited_sha)) {
+      throw new Error("audit loop pending round has an invalid SHA");
+    }
+    const previous = state.history[state.history.length - 1];
+    if (previous && previous.head_sha !== pending.audited_sha) {
+      throw new Error("audit loop pending round does not start from the previous candidate");
+    }
+  }
+};
+
+const DIAGNOSTIC_OUTPUT_KEYS = [
+  "category",
+  "dimension",
+  "duration_seconds",
+  "ended_at",
+  "exit_code",
+  "started_at",
+  "status",
+  "timed_out",
+];
+
+const validateDiagnosticsObject = (parsed, { round, sha, label }) => {
+  assertExactKeys(
+    parsed,
+    ["all_succeeded", "candidate_sha", "dimensions", "generated_at", "round"],
+    label,
   );
-  if (rel === "index.json") {
-    const parsed = readPrunedJson(full, rel);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("index.json must be a JSON object");
-    }
-    return "keep";
+  if (parsed.round !== round) throw new Error(`${label} round mismatch`);
+  if (parsed.candidate_sha !== sha || !SHA_RE.test(parsed.candidate_sha)) {
+    throw new Error(`${label} candidate_sha does not match recorded round`);
   }
-  const roundMatch = /^round-(\d+)\/(.+)$/.exec(rel);
-  if (!roundMatch) throw new Error(`unexpected report path ${rel}`);
-  const round = Number(roundMatch[1]);
-  const name = roundMatch[2];
-  const entry = history.get(round);
-  if (name === "diagnostics.json") {
-    const parsed = readPrunedJson(full, rel);
-    if (parsed.round !== round || !SHA_RE.test(parsed.candidate_sha)) {
-      throw new Error(`${rel} has invalid round/candidate_sha`);
-    }
-    if (!Array.isArray(parsed.dimensions) || parsed.dimensions.length !== DIMENSIONS.length) {
-      throw new Error(`${rel} has invalid dimensions`);
-    }
-    if (state && entry && parsed.candidate_sha !== entry.audited_sha) {
-      throw new Error(`${rel} candidate_sha does not match recorded round`);
-    }
-    return "keep";
+  if (typeof parsed.generated_at !== "string" || !ISO_TIMESTAMP_RE.test(parsed.generated_at)) {
+    throw new Error(`${label} generated_at is invalid`);
   }
-  if (state && !entry) return "remove";
-  if (/^report-[A-D]\.json$/.test(name)) {
-    const dimension = name.slice("report-".length, "report-".length + 1);
-    const parsed = readPrunedJson(full, rel);
-    if (typeof parsed.candidate_sha !== "string" || !SHA_RE.test(parsed.candidate_sha)) {
-      throw new Error(`${rel} has invalid candidate_sha`);
+  if (typeof parsed.all_succeeded !== "boolean") {
+    throw new Error(`${label} all_succeeded must be a boolean`);
+  }
+  if (!Array.isArray(parsed.dimensions) || parsed.dimensions.length !== DIMENSIONS.length) {
+    throw new Error(`${label} has invalid dimensions`);
+  }
+  const dimensions = parsed.dimensions.map((entry, index) => {
+    const entryLabel = `${label} dimensions[${index}]`;
+    assertExactKeys(entry, DIAGNOSTIC_OUTPUT_KEYS, entryLabel);
+    const dimension = DIMENSIONS[index];
+    if (entry.dimension !== dimension) throw new Error(`${entryLabel} dimension mismatch`);
+    if (typeof entry.started_at !== "string" || !ISO_TIMESTAMP_RE.test(entry.started_at)) {
+      throw new Error(`${entryLabel} started_at is invalid`);
     }
-    const checked = validateReport(parsed, {
-      sha: parsed.candidate_sha,
-      round,
+    if (typeof entry.ended_at !== "string" || !ISO_TIMESTAMP_RE.test(entry.ended_at)) {
+      throw new Error(`${entryLabel} ended_at is invalid`);
+    }
+    if (
+      !Number.isInteger(entry.duration_seconds) ||
+      entry.duration_seconds < 0 ||
+      entry.duration_seconds > 24 * 60 * 60
+    ) {
+      throw new Error(`${entryLabel} duration_seconds is invalid`);
+    }
+    if (!Number.isInteger(entry.exit_code) || entry.exit_code < 0 || entry.exit_code > 255) {
+      throw new Error(`${entryLabel} exit_code is invalid`);
+    }
+    if (typeof entry.timed_out !== "boolean") {
+      throw new Error(`${entryLabel} timed_out must be a boolean`);
+    }
+    const timedOut = entry.timed_out || entry.exit_code === 124 || entry.exit_code === 137;
+    if (entry.timed_out !== timedOut) throw new Error(`${entryLabel} timed_out is inconsistent`);
+    const status = timedOut ? "timed_out" : entry.exit_code === 0 ? "ok" : "failed";
+    const category = timedOut
+      ? "timeout"
+      : entry.exit_code === 0
+        ? "ok"
+        : entry.exit_code === 127
+          ? "command_not_found"
+          : "agent_error";
+    if (entry.status !== status || entry.category !== category) {
+      throw new Error(`${entryLabel} status/category is inconsistent`);
+    }
+    return {
       dimension,
-    });
-    if (checked.errors.length > 0) throw new Error(`${rel} invalid: ${checked.errors.join("; ")}`);
-    if (entry) {
-      if (parsed.candidate_sha !== entry.audited_sha) {
-        throw new Error(`${rel} candidate_sha does not match recorded round`);
-      }
-      if (checked.issuesFound !== entry.issues_found) {
-        throw new Error(`${rel} finding status disagrees with recorded round`);
-      }
-    }
-    return "keep";
+      started_at: entry.started_at,
+      ended_at: entry.ended_at,
+      duration_seconds: entry.duration_seconds,
+      exit_code: entry.exit_code,
+      timed_out: entry.timed_out,
+      status,
+      category,
+    };
+  });
+  if (parsed.all_succeeded !== dimensions.every((entry) => entry.status === "ok")) {
+    throw new Error(`${label} all_succeeded is inconsistent`);
   }
-  if (name === "summary.json") {
-    const parsed = readPrunedJson(full, rel);
+  return {
+    round,
+    candidate_sha: sha,
+    generated_at: parsed.generated_at,
+    all_succeeded: parsed.all_succeeded,
+    dimensions,
+  };
+};
+
+const validateRepairSummaryObject = (parsed, label) => {
+  assertExactKeys(
+    parsed,
+    ["audited_sha", "changed_file_count", "commit", "fixed_findings", "head_sha", "round"],
+    label,
+  );
+  if (!Number.isInteger(parsed.round) || parsed.round < 1) {
+    throw new Error(`${label} round is invalid`);
+  }
+  if (
+    !SHA_RE.test(parsed.audited_sha) ||
+    !SHA_RE.test(parsed.head_sha) ||
+    !SHA_RE.test(parsed.commit) ||
+    parsed.commit !== parsed.head_sha
+  ) {
+    throw new Error(`${label} SHA fields are invalid`);
+  }
+  if (
+    !Number.isInteger(parsed.changed_file_count) ||
+    parsed.changed_file_count < 0 ||
+    parsed.changed_file_count > 1000
+  ) {
+    throw new Error(`${label} changed_file_count is invalid`);
+  }
+  if (!Array.isArray(parsed.fixed_findings) || parsed.fixed_findings.length > 50) {
+    throw new Error(`${label} fixed_findings is invalid`);
+  }
+  const fixedFindings = parsed.fixed_findings.map((entry, index) => {
+    const entryLabel = `${label} fixed_findings[${index}]`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`${entryLabel} must be an object`);
+    }
+    const keys = Object.keys(entry);
     if (
-      parsed.round !== round ||
-      typeof parsed.candidate_sha !== "string" ||
-      !SHA_RE.test(parsed.candidate_sha) ||
-      typeof parsed.issues_found !== "boolean"
+      keys.some((key) => !["dimension", "severity", "summary", "suggested_fix"].includes(key)) ||
+      !keys.includes("dimension") ||
+      !keys.includes("severity") ||
+      !keys.includes("summary")
     ) {
-      throw new Error(`${rel} has invalid summary fields`);
+      throw new Error(`${entryLabel} contains unsupported or missing fields`);
     }
-    if (entry) {
-      if (parsed.candidate_sha !== entry.audited_sha) {
-        throw new Error(`${rel} candidate_sha does not match recorded round`);
-      }
-      if (parsed.issues_found !== entry.issues_found) {
-        throw new Error(`${rel} issues_found disagrees with recorded round`);
-      }
-    }
-    return "keep";
-  }
-  if (name === "repair-summary.json") {
-    const parsed = readPrunedJson(full, rel);
+    if (!DIMENSIONS.includes(entry.dimension))
+      throw new Error(`${entryLabel} dimension is invalid`);
+    if (!SEVERITIES.has(entry.severity)) throw new Error(`${entryLabel} severity is invalid`);
     if (
-      parsed.round !== round ||
-      typeof parsed.audited_sha !== "string" ||
-      !SHA_RE.test(parsed.audited_sha) ||
-      typeof parsed.head_sha !== "string" ||
-      !SHA_RE.test(parsed.head_sha)
+      typeof entry.summary !== "string" ||
+      entry.summary.trim().length === 0 ||
+      entry.summary.length > 2000
     ) {
-      throw new Error(`${rel} has invalid repair summary fields`);
+      throw new Error(`${entryLabel} summary is invalid`);
     }
-    if (entry) {
-      if (
-        entry.issues_found !== true ||
-        parsed.audited_sha !== entry.audited_sha ||
-        parsed.head_sha !== entry.head_sha
-      ) {
-        throw new Error(`${rel} disagrees with recorded round`);
-      }
+    if (
+      entry.suggested_fix !== undefined &&
+      (typeof entry.suggested_fix !== "string" || entry.suggested_fix.length > 2000)
+    ) {
+      throw new Error(`${entryLabel} suggested_fix is invalid`);
     }
-    return "keep";
-  }
-  if (name === "summary.md") {
-    const stat = NodeFS.lstatSync(full);
-    if (!stat.isFile() || stat.size > MAX_REPORT_BYTES) {
-      throw new Error(`${rel} is not a regular report file under ${MAX_REPORT_BYTES} bytes`);
-    }
-    const text = NodeFS.readFileSync(full, "utf8");
-    assertSafeOutputValue(text, rel);
-    if (text.trim().length === 0) throw new Error(`${rel} is empty`);
-    return "keep";
-  }
-  throw new Error(`unexpected report file ${rel}`);
+    return {
+      dimension: entry.dimension,
+      severity: entry.severity,
+      summary: entry.summary,
+      ...(entry.suggested_fix !== undefined ? { suggested_fix: entry.suggested_fix } : {}),
+    };
+  });
+  return {
+    round: parsed.round,
+    audited_sha: parsed.audited_sha,
+    head_sha: parsed.head_sha,
+    commit: parsed.commit,
+    changed_file_count: parsed.changed_file_count,
+    fixed_findings: fixedFindings,
+  };
 };
 
 const commandErrorSummary = (args) => {
@@ -987,17 +1311,20 @@ const commandErrorSummary = (args) => {
   if (!Number.isInteger(round) || round < 1) throw new Error("invalid --round");
   if (!NodeFS.existsSync(rawDir)) return;
   const secret = process.env.TRULYOPEN_AGENT_API_KEY ?? "";
-  const stripAnsi = (line) => line.replace(/\u001b\[[0-9;]*m/g, "");
   for (const dimension of DIMENSIONS) {
     const file = NodePath.join(rawDir, `agent-${dimension}.log`);
     if (!NodeFS.existsSync(file)) continue;
     const stat = NodeFS.lstatSync(file);
     if (!stat.isFile() || stat.size > 4 * 1024 * 1024) continue;
     const raw = NodeFS.readFileSync(file, "utf8");
-    const text = redactString(scrubEnvAssignments(raw), secret);
+    const cleaned = raw
+      .split(/\r?\n/)
+      .map((line) => stripTerminalControls(line))
+      .join("\n");
+    const text = redactString(scrubEnvAssignments(cleaned), secret);
     const lines = text
       .split(/\r?\n/)
-      .map((line) => stripAnsi(line).trim())
+      .map((line) => stripTerminalControls(line).trim())
       .filter((line) => line.length > 0);
     const interesting = lines
       .filter((line) =>
@@ -1016,18 +1343,28 @@ const commandErrorSummary = (args) => {
 
 const commandPrune = (args) => {
   const dir = requiredArg(args, "dir");
+  const stateFile = requiredArg(args, "state");
   if (!NodeFS.existsSync(dir)) throw new Error("audit report directory is missing");
   const rootStat = NodeFS.lstatSync(dir);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
     throw new Error("audit report directory must be a real directory");
   }
-  const state = args.state && NodeFS.existsSync(args.state) ? readState(args.state) : null;
+  let state = null;
+  if (NodeFS.existsSync(stateFile)) {
+    try {
+      state = readState(stateFile);
+    } catch {
+      throw new Error("audit loop state is not valid JSON");
+    }
+    validatePruneState(state);
+  }
   const removed = [];
+  const kept = [];
   const removePath = (full) => {
     NodeFS.rmSync(full, { recursive: true, force: true });
     removed.push(full);
   };
-  const prune = (current, prefix) => {
+  const pruneWalk = (current, prefix) => {
     for (const entry of NodeFS.readdirSync(current, { withFileTypes: true })) {
       const full = NodePath.join(current, entry.name);
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -1041,22 +1378,171 @@ const commandPrune = (args) => {
           removePath(full);
           continue;
         }
-        prune(full, rel);
-        if (NodeFS.readdirSync(full).length === 0) removePath(full);
+        pruneWalk(full, rel);
         continue;
       }
       if (!stat.isFile() || !REPORT_FILE_PATTERN.test(rel)) {
         removePath(full);
         continue;
       }
-      if (validatePrunedReportFile(rel, full, state) === "remove") {
-        removePath(full);
-      }
+      kept.push({ rel, full });
     }
   };
-  prune(dir, "");
+  pruneWalk(dir, "");
+  if (!state) {
+    if (kept.length > 0) throw new Error("audit loop state is missing");
+    return removed.length;
+  }
+  const canonicalStateJson = `${JSON.stringify(state, null, 2)}\n`;
+  const indexFile = NodePath.join(dir, "index.json");
+  if (NodeFS.existsSync(indexFile)) {
+    const parsed = readPrunedJson(indexFile, "index.json");
+    if (!deepEqualJson(parsed, state)) throw new Error("index.json disagrees with loop state");
+    atomicWriteText(indexFile, canonicalStateJson);
+  } else if (kept.length > 0) {
+    throw new Error("index.json is missing from audit report");
+  }
+  const history = new Map(
+    (Array.isArray(state.history) ? state.history : []).map((entry) => [entry.round, entry]),
+  );
+  const pending = state.pending_round ?? null;
+  const byRound = new Map();
+  for (const file of kept) {
+    if (file.rel === "index.json") continue;
+    const match = /^round-(\d+)\/(.+)$/.exec(file.rel);
+    if (!match) throw new Error(`unexpected report path ${file.rel}`);
+    const round = Number(match[1]);
+    if (!byRound.has(round)) byRound.set(round, new Map());
+    byRound.get(round).set(match[2], file);
+  }
+  for (const round of [...byRound.keys()].sort((a, b) => a - b)) {
+    const files = byRound.get(round);
+    const roundDir = NodePath.join(dir, `round-${round}`);
+    const entry = history.get(round);
+    const pendingRound = pending && pending.round === round ? pending : null;
+    if (!entry && !pendingRound) {
+      removePath(roundDir);
+      continue;
+    }
+    const expectedSha = entry ? entry.audited_sha : pendingRound.audited_sha;
+    const presentDimensions = DIMENSIONS.filter((dimension) =>
+      files.has(`report-${dimension}.json`),
+    );
+    if (presentDimensions.length > 0 && presentDimensions.length !== DIMENSIONS.length) {
+      throw new Error(`round ${round} report files are incomplete`);
+    }
+    if (entry && presentDimensions.length === 0) {
+      throw new Error(`round ${round} report files are missing`);
+    }
+    const reports = [];
+    for (const dimension of presentDimensions) {
+      const name = `report-${dimension}.json`;
+      const rel = `round-${round}/${name}`;
+      const file = files.get(name).full;
+      const parsed = readPrunedJson(file, rel);
+      const checked = validateReport(parsed, { sha: expectedSha, round, dimension });
+      if (checked.errors.length > 0)
+        throw new Error(`${rel} invalid: ${checked.errors.join("; ")}`);
+      if (entry && checked.issuesFound !== entry.issues_found) {
+        throw new Error(`${rel} finding status disagrees with recorded round`);
+      }
+      reports.push(checked.report);
+      atomicWriteText(file, `${JSON.stringify(checked.report, null, 2)}\n`);
+    }
+    if (reports.length === DIMENSIONS.length) {
+      const issuesFound = computeIssuesFound(reports);
+      if (entry && issuesFound !== entry.issues_found) {
+        throw new Error(`round ${round} report findings disagree with state history`);
+      }
+      const expectedSummary = buildSummaryObject(reports, round, expectedSha);
+      const summaryJsonName = "summary.json";
+      if (!files.has(summaryJsonName)) throw new Error(`round-${round}/summary.json is missing`);
+      const summaryJson = readPrunedJson(
+        files.get(summaryJsonName).full,
+        `round-${round}/summary.json`,
+      );
+      assertExactKeys(
+        summaryJson,
+        [
+          "candidate_sha",
+          "dimensions",
+          "issues_found",
+          "real_findings",
+          "retained_findings",
+          "round",
+          "summary",
+        ],
+        `round-${round}/summary.json`,
+      );
+      if (!deepEqualJson(summaryJson, expectedSummary)) {
+        throw new Error(`round-${round}/summary.json disagrees with validated reports`);
+      }
+      atomicWriteText(
+        files.get(summaryJsonName).full,
+        `${JSON.stringify(expectedSummary, null, 2)}\n`,
+      );
+      let repairSummary = null;
+      const repairName = "repair-summary.json";
+      if (entry && entry.issues_found === true) {
+        if (!files.has(repairName)) {
+          throw new Error(`round-${round}/repair-summary.json is missing`);
+        }
+        const parsed = readPrunedJson(
+          files.get(repairName).full,
+          `round-${round}/repair-summary.json`,
+        );
+        const canonical = validateRepairSummaryObject(parsed, `round-${round}/repair-summary.json`);
+        if (!entry.repair_summary || !deepEqualJson(parsed, entry.repair_summary)) {
+          throw new Error(`round-${round}/repair-summary.json disagrees with state history`);
+        }
+        if (!deepEqualJson(canonical, parsed)) {
+          throw new Error(`round-${round}/repair-summary.json contains unsupported fields`);
+        }
+        atomicWriteText(files.get(repairName).full, `${JSON.stringify(canonical, null, 2)}\n`);
+        repairSummary = canonical;
+      } else if (files.has(repairName)) {
+        throw new Error(`round-${round}/repair-summary.json is unexpected`);
+      }
+      const summaryMdName = "summary.md";
+      if (!files.has(summaryMdName)) throw new Error(`round-${round}/summary.md is missing`);
+      const summaryText = readPrunedText(
+        files.get(summaryMdName).full,
+        `round-${round}/summary.md`,
+      );
+      const expectedMarkdown = buildSummaryMarkdown(reports, round, expectedSha, repairSummary);
+      if (summaryText !== expectedMarkdown) {
+        throw new Error(`round-${round}/summary.md disagrees with validated reports`);
+      }
+      atomicWriteText(files.get(summaryMdName).full, expectedMarkdown);
+    } else {
+      for (const unexpected of ["summary.json", "summary.md", "repair-summary.json"]) {
+        if (files.has(unexpected)) {
+          throw new Error(`round-${round}/${unexpected} is present without reports`);
+        }
+      }
+    }
+    const diagnosticsName = "diagnostics.json";
+    if (files.has(diagnosticsName)) {
+      const parsed = readPrunedJson(
+        files.get(diagnosticsName).full,
+        `round-${round}/diagnostics.json`,
+      );
+      const canonical = validateDiagnosticsObject(parsed, {
+        round,
+        sha: expectedSha,
+        label: `round-${round}/diagnostics.json`,
+      });
+      if (!deepEqualJson(canonical, parsed)) {
+        throw new Error(`round-${round}/diagnostics.json contains unsupported fields`);
+      }
+      atomicWriteText(files.get(diagnosticsName).full, `${JSON.stringify(canonical, null, 2)}\n`);
+    } else if (entry || reports.length > 0) {
+      throw new Error(`round-${round}/diagnostics.json is missing`);
+    }
+  }
   return removed.length;
 };
+
 const commandDiagnostics = (args) => {
   const dir = requiredArg(args, "dir");
   const out = requiredArg(args, "out");
@@ -1149,6 +1635,12 @@ const main = () => {
   const command = process.argv[2];
   const args = parseArgs(process.argv);
   switch (command) {
+    case "init-state":
+      commandInitState(args);
+      break;
+    case "begin-round":
+      commandBeginRound(args);
+      break;
     case "sanitize":
       commandSanitize(args);
       break;

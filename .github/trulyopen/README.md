@@ -160,13 +160,25 @@ exposing secrets or raw logs.
   `.github/**`, `.env.example`, root package/lock/workspace files, config/instruction files and
   non-allowlisted scripts. Commit hooks are disabled and history changes are rejected. Repair
   summaries record a file count and fixed-finding summaries rather than untrusted file names.
-  Before upload, `audit-gate.mjs prune` removes non-allowlisted files/symlinks and re-validates
-  retained JSON/text content (schema, recorded SHA/round, credential and environment-dump
-  checks), failing closed on any inconsistency; report directories are cleared before integrity
-  checks. The fresh `verify_candidate` job and clean `push_source` job run no untrusted agent
-  code; push credentials use an askpass helper and never appear in URLs/argv/logs. Build jobs
-  receive no signing secrets (`release-desktop.yml` is called without `secrets:`). Audit
-  subagents run under `env -i` with baseline `SHELL=/bin/bash`, `USER`, `LOGNAME`, `TERM`,
+  Nested workspace `package.json` files cannot add or modify npm/pnpm lifecycle scripts:
+  `package-lifecycle-guard.mjs` validates every candidate stage/commit and fails closed before
+  dependency installation. Dependency installs in prepare/verify_candidate/build_bundle run with
+  `vp install --frozen-lockfile`, cleared `GITHUB_ENV`/`GITHUB_PATH`/`GITHUB_OUTPUT`/
+  `GITHUB_STEP_SUMMARY`, `BASH_ENV`/`NODE_OPTIONS`/`LD_PRELOAD` and the captured trusted PATH;
+  `automation_hash` is recorded before candidate dependency installation. Desktop jobs overlay the
+  hardened setup action from the workflow commit for their install and restore it afterwards.
+  Before upload, `audit-gate.mjs prune` requires the initialized loop state (and pending-round
+  marker written before each audit), removes non-allowlisted files/symlinks, validates exact
+  report/diagnostics/repair-summary/index schemas and cryptographic SHA/round linkage, and rewrites
+  canonical sanitized report JSON/markdown and summary files, failing closed on any inconsistency.
+  The same gate strips ANSI/control sequences before credential matching/redaction and rejects
+  control characters in reports. Report directories are cleared before integrity checks. Chromium
+  headless shell is cached and installed for browser tests before `check:changed` runs. The fresh
+  `verify_candidate` job and clean `push_source` job run no untrusted agent code; push credentials
+  use an askpass helper and never appear in URLs/argv/logs. Build jobs receive no signing secrets
+  (`release-desktop.yml` is called without `secrets:`), and the fork CLI build uses
+  `inputs.release_channel` directly so preview releases never embed the dev telemetry channel.
+  Audit subagents run under `env -i` with baseline `SHELL=/bin/bash`, `USER`, `LOGNAME`, `TERM`,
   `TMPDIR` and `LANG`, their fresh HOME/config directories, and only the controlled model API
   key—never `GITHUB_*`, `OPENCODE_CONFIG*` or GitHub tokens. The generated OpenCode config
   denies the interactive `question` tool and network `websearch`/`webfetch` tools so unattended

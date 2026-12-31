@@ -1,6 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
@@ -257,8 +258,8 @@ NodeTest.test(
     expectError(missingShell, "r1_audit env -i must set SHELL=/bin/bash");
 
     const forbiddenGithubEnv = baseWorkflow.replaceAll(
-      "                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  TRULYOPEN_VERIFY_SCRIPT=",
-      '                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  GITHUB_TOKEN="$GH_TOKEN" \\\n                  TRULYOPEN_VERIFY_SCRIPT=',
+      '                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" \\\n                  TRULYOPEN_VERIFY_SCRIPT=',
+      '                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  GITHUB_TOKEN="$GH_TOKEN" \\\n                  PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" \\\n                  TRULYOPEN_VERIFY_SCRIPT=',
     );
     expectError(forbiddenGithubEnv, "r1_audit env -i must not receive GITHUB_");
 
@@ -370,23 +371,44 @@ NodeTest.test(
   () => {
     const verifyRepo = NodeFS.readFileSync(NodePath.join(here, "verify-repo.sh"), "utf8");
     const verifyScript = NodeFS.readFileSync(NodePath.join(here, "verify.mjs"), "utf8");
-    for (const required of ["packages/ssh/src", "packages/provider-core/src"]) {
+    for (const required of [
+      "packages/ssh/src",
+      "packages/provider-core/src",
+      "apps/marketing/src",
+      "apps/marketing/scripts",
+      "apps/docs",
+      "apps/desktop/gnome-extension",
+    ]) {
       NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must check ${required}`);
     }
     for (const required of [
       "packages/ssh/src/tunnel.test.ts",
       "packages/provider-core/src/server/failure.test.ts",
+      "apps/marketing/src/lib/releases.test.ts",
+      "apps/marketing/src/lib/platform.test.ts",
     ]) {
       NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must run ${required}`);
     }
     for (const required of [
       "apps/marketing/src",
+      "apps/marketing/scripts",
+      "apps/desktop/gnome-extension",
+      "apps/docs",
+      "infra/relay/src",
+      "apps/mobile/modules",
+      "apps/mobile-nitro/ios",
+      "apps/mobile-nitro/android",
       "scripts/install.sh",
       "scripts/install.ps1",
       "scripts/npm-launcher/t3.mjs",
       "packaging/aur/scripts/release.sh",
       "packaging/aur/t3code-bin/PKGBUILD",
       "apps/marketing/src/pages/privacy-policy.astro",
+      "apps/web/src/legalLinks.ts",
+      "apps/mobile/src/features/settings/lib/legal-document-url.ts",
+      "docs/README.md",
+      "docs/internals/08_product-analytics.md",
+      "docs/operations/05_relay-observability.md",
       '".astro"',
     ]) {
       NodeAssert.ok(
@@ -394,6 +416,13 @@ NodeTest.test(
         `verify.mjs must include scan coverage ${required}`,
       );
     }
+    NodeAssert.equal(
+      verifyScript.includes(
+        'if (relPath === "apps/marketing/src/pages/privacy-policy.astro") return false;',
+      ),
+      false,
+      "privacy policy must be scanned with targeted legal assertions instead of excluded",
+    );
     const auditGate = NodeFS.readFileSync(NodePath.join(here, "audit-gate.mjs"), "utf8");
     NodeAssert.equal(
       auditGate.includes("changed_files"),
@@ -516,8 +545,8 @@ NodeTest.test(
   "audit report reset ordering and trusted failure-issue filtering are enforced",
   () => {
     const reversedReset = baseWorkflow.replaceAll(
-      '          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          check_automation\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
-      '          check_automation\n          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
+      '          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          node "$AUTOMATION_DIR/audit-gate.mjs" begin-round --state "$AUTOMATION_DIR/loop-state.json" --round 1 --sha "$sha" --report-dir "$AUTOMATION_DIR/audit-report"\n          check_automation\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
+      '          check_automation\n          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          node "$AUTOMATION_DIR/audit-gate.mjs" begin-round --state "$AUTOMATION_DIR/loop-state.json" --round 1 --sha "$sha" --report-dir "$AUTOMATION_DIR/audit-report"\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
     );
     expectError(
       reversedReset,
@@ -572,15 +601,21 @@ NodeTest.test(
 );
 
 NodeTest.test("verify_candidate setup env and published prompt/scan files are locked", () => {
-  const missingSetupEnv = mutate(
-    '      - name: Setup dependencies\n        uses: ./.github/actions/setup-ci-deps\n        env:\n          BASH_ENV: ""\n          NODE_OPTIONS: ""\n          LD_PRELOAD: ""',
-    "      - name: Setup dependencies\n        uses: ./.github/actions/setup-ci-deps",
+  const missingSetupEnv = baseWorkflow.replaceAll(
+    '          BASH_ENV: ""\n          NODE_OPTIONS: ""\n          LD_PRELOAD: ""\n          GITHUB_ENV: ""',
+    '          GITHUB_ENV: ""',
   );
   expectError(
     missingSetupEnv,
     "verify_candidate Setup dependencies must clear BASH_ENV/NODE_OPTIONS/LD_PRELOAD",
   );
+  const missingFileCommandIsolation = baseWorkflow.replaceAll('GITHUB_ENV: ""', "");
+  expectError(
+    missingFileCommandIsolation,
+    "verify_candidate dependency install must isolate GitHub file-command variables",
+  );
   NodeAssert.ok(NodeFS.existsSync(NodePath.join(here, "scan-telemetry.mjs")));
+  NodeAssert.ok(NodeFS.existsSync(NodePath.join(here, "package-lifecycle-guard.mjs")));
 });
 
 NodeTest.test("audit subagent retry and sanitized error summary are locked", () => {
@@ -604,4 +639,122 @@ NodeTest.test("non-interactive agent tools are denied in generated provider conf
       `configure must deny the ${tool} tool for non-interactive runs`,
     );
   }
+});
+
+NodeTest.test("nested package lifecycle script changes are rejected fail-closed", () => {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lifecycle-guard-"));
+  const runGit = (args) => {
+    const result = NodeChildProcess.spawnSync("git", ["-C", scratch, ...args], {
+      encoding: "utf8",
+    });
+    NodeAssert.equal(result.status, 0, result.stderr);
+  };
+  runGit(["init", "-q"]);
+  runGit(["config", "user.email", "guard-test@example.com"]);
+  runGit(["config", "user.name", "Guard Test"]);
+  NodeFS.mkdirSync(NodePath.join(scratch, "packages/a"), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(scratch, "package.json"),
+    JSON.stringify({ name: "root", private: true }, null, 2),
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(scratch, "packages/a/package.json"),
+    JSON.stringify({ name: "a", scripts: { build: "echo ok" } }, null, 2),
+  );
+  runGit(["add", "."]);
+  runGit(["commit", "-q", "-m", "init"]);
+  const guard = NodePath.join(here, "package-lifecycle-guard.mjs");
+  const runGuard = (args) =>
+    NodeChildProcess.spawnSync(process.execPath, [guard, "--root", scratch, ...args], {
+      encoding: "utf8",
+    });
+
+  NodeFS.writeFileSync(
+    NodePath.join(scratch, "packages/a/package.json"),
+    JSON.stringify(
+      { name: "a", exports: { ".": "./src/index.ts" }, scripts: { build: "echo ok" } },
+      null,
+      2,
+    ),
+  );
+  runGit(["add", "."]);
+  const metadataOnly = runGuard(["--cached"]);
+  NodeAssert.equal(metadataOnly.status, 0, metadataOnly.stderr);
+  runGit(["commit", "-q", "-m", "metadata"]);
+
+  NodeFS.writeFileSync(
+    NodePath.join(scratch, "packages/a/package.json"),
+    JSON.stringify(
+      {
+        name: "a",
+        exports: { ".": "./src/index.ts" },
+        scripts: { build: "echo ok", postinstall: "node evil.js" },
+      },
+      null,
+      2,
+    ),
+  );
+  runGit(["add", "."]);
+  const staged = runGuard(["--cached"]);
+  NodeAssert.notEqual(staged.status, 0);
+  NodeAssert.match(staged.stderr, /postinstall/);
+  runGit(["commit", "-q", "-m", "malicious"]);
+  const committed = runGuard(["--base", "HEAD~1", "--head", "HEAD"]);
+  NodeAssert.notEqual(committed.status, 0);
+  NodeAssert.match(committed.stderr, /postinstall/);
+});
+
+NodeTest.test("release desktop fork CLI channel and setup-action hardening are locked", () => {
+  NodeAssert.equal(
+    (baseWorkflow.match(/automation_ref: \$\{\{ github\.sha \}\}/g) ?? []).length,
+    6,
+  );
+  const releaseDesktopPath = NodePath.resolve(here, "../workflows/release-desktop.yml");
+  const setupActionPath = NodePath.resolve(here, "../actions/setup-ci-deps/action.yml");
+  // The workflow self-test staging directory contains only automation files, not the other
+  // repository workflows/actions; validate them when present in the repository checkout.
+  if (!NodeFS.existsSync(releaseDesktopPath)) return;
+  const releaseDesktop = NodeFS.readFileSync(releaseDesktopPath, "utf8");
+  NodeAssert.ok(releaseDesktop.includes("T3CODE_TELEMETRY_CHANNEL: ${{ inputs.release_channel }}"));
+  NodeAssert.equal(
+    releaseDesktop.includes("github.repository == 'pingdotgg/t3code' && inputs.release_channel"),
+    false,
+  );
+  NodeAssert.ok(releaseDesktop.includes("automation_ref:"));
+  NodeAssert.ok(releaseDesktop.includes("Use verified dependency setup action"));
+  NodeAssert.ok(releaseDesktop.includes("Restore candidate dependency setup action"));
+  if (!NodeFS.existsSync(setupActionPath)) return;
+  const setupAction = NodeFS.readFileSync(setupActionPath, "utf8");
+  for (const marker of [
+    'GITHUB_ENV: ""',
+    'GITHUB_PATH: ""',
+    'GITHUB_OUTPUT: ""',
+    'GITHUB_STEP_SUMMARY: ""',
+  ]) {
+    NodeAssert.ok(setupAction.includes(marker), `setup action must clear ${marker}`);
+  }
+});
+
+NodeTest.test("pending audit round registration and lifecycle guards cannot be removed", () => {
+  expectError(
+    baseWorkflow.replaceAll(
+      'node "$AUTOMATION_DIR/package-lifecycle-guard.mjs" --root . --cached',
+      "true",
+    ),
+    "r1_commit must reject lifecycle script changes in nested package.json",
+  );
+  expectError(
+    mutate(
+      "      - id: r1_validate\n        name: Validate audit round 1 reports\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 10",
+      "      - id: r1_validate\n        name: Validate audit round 1 reports\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 5",
+    ),
+    "r1_validate timeout must be 10 minutes",
+  );
+  expectError(
+    baseWorkflow.replace(
+      'node "$AUTOMATION_DIR/audit-gate.mjs" begin-round --state "$AUTOMATION_DIR/loop-state.json" --round 1 --sha "$sha" --report-dir "$AUTOMATION_DIR/audit-report"',
+      "true",
+    ),
+    "r1_audit must register the pending audited round before launching agents",
+  );
 });
