@@ -529,6 +529,18 @@ export function validateWorkflowText(text) {
         audit,
         /timeout --kill-after=30 5400 env -i/,
       );
+      requirePattern(
+        errors,
+        `r${round}_audit must retry failed subagents once`,
+        audit,
+        /attempt <= 2/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must emit a sanitized error summary on failure`,
+        audit,
+        new RegExp(`error-summary --raw-dir "\\$raw_dir" --round ${round}`),
+      );
       const envInvocation =
         /timeout --kill-after=30 5400 env -i[\s\S]{0,2000}?"\$OPENCODE_BIN"/.exec(audit)?.[0] ?? "";
       if (!envInvocation) {

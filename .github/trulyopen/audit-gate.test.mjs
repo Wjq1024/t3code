@@ -1008,3 +1008,31 @@ NodeTest.test("diagnostics command emits only sanitized per-dimension timing/exi
   NodeAssert.notEqual(symlink.status, 0);
   NodeAssert.match(symlink.stderr, /regular diagnostic file/);
 });
+
+NodeTest.test("error-summary emits only sanitized bounded error details", () => {
+  const scratch = makeTemp();
+  const rawDir = NodePath.join(scratch, "raw");
+  NodeFS.mkdirSync(rawDir, { recursive: true });
+  const secret = "sk-test-super-secret-api-key-123456";
+  const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+  NodeFS.writeFileSync(
+    NodePath.join(rawDir, "agent-B.log"),
+    [
+      "normal progress line",
+      `GITHUB_TOKEN=${token}`,
+      `TRULYOPEN_AGENT_API_KEY=${secret}`,
+      "Error: model request failed with status 500 and rate limit",
+      "Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456",
+    ].join("\n"),
+  );
+  const result = runCli(["error-summary", "--raw-dir", rawDir, "--round", "1"], {
+    TRULYOPEN_AGENT_API_KEY: secret,
+  });
+  NodeAssert.equal(result.status, 0, result.stderr);
+  NodeAssert.match(result.stdout, /dimension B error summary/);
+  NodeAssert.match(result.stdout, /rate limit/);
+  NodeAssert.equal(result.stdout.includes(secret), false);
+  NodeAssert.equal(result.stdout.includes(token), false);
+  NodeAssert.equal(/Bearer\s+abcdefghijklmnopqrstuvwxyz123456/.test(result.stdout), false);
+  NodeAssert.ok(result.stdout.length < 2000);
+});

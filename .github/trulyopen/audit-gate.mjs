@@ -981,6 +981,39 @@ const validatePrunedReportFile = (rel, full, state) => {
   throw new Error(`unexpected report file ${rel}`);
 };
 
+const commandErrorSummary = (args) => {
+  const rawDir = requiredArg(args, "raw-dir");
+  const round = Number(requiredArg(args, "round"));
+  if (!Number.isInteger(round) || round < 1) throw new Error("invalid --round");
+  if (!NodeFS.existsSync(rawDir)) return;
+  const secret = process.env.TRULYOPEN_AGENT_API_KEY ?? "";
+  const stripAnsi = (line) => line.replace(/\u001b\[[0-9;]*m/g, "");
+  for (const dimension of DIMENSIONS) {
+    const file = NodePath.join(rawDir, `agent-${dimension}.log`);
+    if (!NodeFS.existsSync(file)) continue;
+    const stat = NodeFS.lstatSync(file);
+    if (!stat.isFile() || stat.size > 4 * 1024 * 1024) continue;
+    const raw = NodeFS.readFileSync(file, "utf8");
+    const text = redactString(scrubEnvAssignments(raw), secret);
+    const lines = text
+      .split(/\r?\n/)
+      .map((line) => stripAnsi(line).trim())
+      .filter((line) => line.length > 0);
+    const interesting = lines
+      .filter((line) =>
+        /(error|fail|exception|timeout|timed out|rate.?limit|429|5\d\d|context|token|usag|quota|refus|denied|invalid|panic|unauthorized|forbidden)/i.test(
+          line,
+        ),
+      )
+      .slice(-10);
+    const selected = interesting.length > 0 ? interesting : lines.slice(-3);
+    const excerpt = selected.join(" | ").slice(0, 1400);
+    if (excerpt.length > 0) {
+      console.log(`round ${round} dimension ${dimension} error summary: ${excerpt}`);
+    }
+  }
+};
+
 const commandPrune = (args) => {
   const dir = requiredArg(args, "dir");
   if (!NodeFS.existsSync(dir)) throw new Error("audit report directory is missing");
@@ -1130,6 +1163,9 @@ const main = () => {
       break;
     case "prune":
       commandPrune(args);
+      break;
+    case "error-summary":
+      commandErrorSummary(args);
       break;
     case "diagnostics":
       commandDiagnostics(args);

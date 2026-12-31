@@ -183,8 +183,8 @@ NodeTest.test(
     expectError(secretInPublish, "publish must not receive the agent secret");
 
     const auditWithoutEnvIsolation = mutate(
-      "          ( timeout --kill-after=30 5400 env -i \\",
-      "          ( timeout --kill-after=30 5400 \\",
+      "                timeout --kill-after=30 5400 env -i \\",
+      "                timeout --kill-after=30 5400 \\",
     );
     expectError(auditWithoutEnvIsolation, "r1_audit must use env -i and a fresh HOME/config");
 
@@ -257,8 +257,8 @@ NodeTest.test(
     expectError(missingShell, "r1_audit env -i must set SHELL=/bin/bash");
 
     const forbiddenGithubEnv = baseWorkflow.replaceAll(
-      "                OPENCODE_DISABLE_FREE_MODELS=1 \\\n                TRULYOPEN_VERIFY_SCRIPT=",
-      '                OPENCODE_DISABLE_FREE_MODELS=1 \\\n                GITHUB_TOKEN="$GH_TOKEN" \\\n                TRULYOPEN_VERIFY_SCRIPT=',
+      "                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  TRULYOPEN_VERIFY_SCRIPT=",
+      '                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  GITHUB_TOKEN="$GH_TOKEN" \\\n                  TRULYOPEN_VERIFY_SCRIPT=',
     );
     expectError(forbiddenGithubEnv, "r1_audit env -i must not receive GITHUB_");
 
@@ -581,4 +581,18 @@ NodeTest.test("verify_candidate setup env and published prompt/scan files are lo
     "verify_candidate Setup dependencies must clear BASH_ENV/NODE_OPTIONS/LD_PRELOAD",
   );
   NodeAssert.ok(NodeFS.existsSync(NodePath.join(here, "scan-telemetry.mjs")));
+});
+
+NodeTest.test("audit subagent retry and sanitized error summary are locked", () => {
+  expectError(
+    baseWorkflow.replaceAll("attempt <= 2", "attempt <= 1"),
+    "r1_audit must retry failed subagents once",
+  );
+  expectError(
+    baseWorkflow.replaceAll(
+      'node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 1 || true',
+      "true",
+    ),
+    "r1_audit must emit a sanitized error summary on failure",
+  );
 });

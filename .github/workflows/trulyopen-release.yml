@@ -970,16 +970,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -1003,6 +1019,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 1
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 1 || true
             echo "::error::An audit subagent failed or timed out in round 1."
             exit 1
           fi
@@ -1331,16 +1348,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -1364,6 +1397,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 2
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 2 || true
             echo "::error::An audit subagent failed or timed out in round 2."
             exit 1
           fi
@@ -1692,16 +1726,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -1725,6 +1775,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 3
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 3 || true
             echo "::error::An audit subagent failed or timed out in round 3."
             exit 1
           fi
@@ -2053,16 +2104,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -2086,6 +2153,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 4
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 4 || true
             echo "::error::An audit subagent failed or timed out in round 4."
             exit 1
           fi
@@ -2414,16 +2482,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -2447,6 +2531,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 5
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 5 || true
             echo "::error::An audit subagent failed or timed out in round 5."
             exit 1
           fi
@@ -2775,16 +2860,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -2808,6 +2909,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 6
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 6 || true
             echo "::error::An audit subagent failed or timed out in round 6."
             exit 1
           fi
@@ -3136,16 +3238,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -3169,6 +3287,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 7
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 7 || true
             echo "::error::An audit subagent failed or timed out in round 7."
             exit 1
           fi
@@ -3497,16 +3616,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -3530,6 +3665,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 8
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 8 || true
             echo "::error::An audit subagent failed or timed out in round 8."
             exit 1
           fi
@@ -3858,16 +3994,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -3891,6 +4043,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 9
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 9 || true
             echo "::error::An audit subagent failed or timed out in round 9."
             exit 1
           fi
@@ -4219,16 +4372,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -4252,6 +4421,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 10
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 10 || true
             echo "::error::An audit subagent failed or timed out in round 10."
             exit 1
           fi
@@ -4580,16 +4750,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -4613,6 +4799,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 11
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 11 || true
             echo "::error::An audit subagent failed or timed out in round 11."
             exit 1
           fi
@@ -4941,16 +5128,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -4974,6 +5177,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 12
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 12 || true
             echo "::error::An audit subagent failed or timed out in round 12."
             exit 1
           fi
@@ -5302,16 +5506,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -5335,6 +5555,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 13
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 13 || true
             echo "::error::An audit subagent failed or timed out in round 13."
             exit 1
           fi
@@ -5663,16 +5884,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -5696,6 +5933,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 14
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 14 || true
             echo "::error::An audit subagent failed or timed out in round 14."
             exit 1
           fi
@@ -6024,16 +6262,32 @@ jobs:
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
             started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             start_epochs[$dim]="$(date +%s)"
-            ( timeout --kill-after=30 5400 env -i \
-                PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
-                XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-                OPENCODE_DISABLE_FREE_MODELS=1 \
-                TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
-                TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
-                TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
-                "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
-                > "$raw_dir/agent-${dim}.log" 2>&1 ) &
+            (
+              : > "$raw_dir/agent-${dim}.log"
+              attempt=1
+              while (( attempt <= 2 )); do
+                rc=0
+                timeout --kill-after=30 5400 env -i \
+                  PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
+                  XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
+                  SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                  OPENCODE_DISABLE_FREE_MODELS=1 \
+                  TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
+                  TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
+                  TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
+                  "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
+                  >> "$raw_dir/agent-${dim}.log" 2>&1 || rc=$?
+                if (( rc == 0 || rc == 124 || rc == 137 )); then
+                  exit "$rc"
+                fi
+                if (( attempt >= 2 )); then
+                  exit "$rc"
+                fi
+                echo "[audit retry] dimension ${dim} attempt ${attempt} exited ${rc}; retrying once" >> "$raw_dir/agent-${dim}.log"
+                attempt=$((attempt + 1))
+                sleep 5
+              done
+            ) &
             pids[$dim]=$!
           done
           failed=0
@@ -6057,6 +6311,7 @@ jobs:
           check_automation
           node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 15
           if (( failed )); then
+            node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 15 || true
             echo "::error::An audit subagent failed or timed out in round 15."
             exit 1
           fi
