@@ -217,7 +217,7 @@ jobs:
           model_id="trulyopen/${AGENT_MODEL}"
           case "${AGENT_VARIANT}" in
             "") ;;
-            off|low|medium|high)
+            off|low|high|max)
               if [[ "${AGENT_PROTOCOL}" != "anthropic" ]]; then
                 echo "::error::TRULYOPEN_AGENT_VARIANT is only supported with the anthropic protocol."
                 exit 1
@@ -225,7 +225,7 @@ jobs:
               model_id="${model_id}#${AGENT_VARIANT}"
               ;;
             *)
-              echo "::error::TRULYOPEN_AGENT_VARIANT must be one of off, low, medium or high (got '${AGENT_VARIANT}')."
+              echo "::error::TRULYOPEN_AGENT_VARIANT must be one of off, low, high or max (got '${AGENT_VARIANT}')."
               exit 1
               ;;
           esac
@@ -245,15 +245,35 @@ jobs:
                   package: $package,
                   settings: { baseURL: $baseUrl },
                   models: {
-                    ($model): {
-                      name: $model,
-                      variants: (if $protocol == "anthropic" then [
-                        { id: "off", body: { thinking: { type: "disabled" } } },
-                        { id: "low", body: { thinking: { type: "enabled", budget_tokens: 1024 } } },
-                        { id: "medium", body: { thinking: { type: "enabled", budget_tokens: 4096 } } },
-                        { id: "high", body: { thinking: { type: "enabled", budget_tokens: 16000 } } }
-                      ] else [] end)
-                    }
+                    ($model): (
+                      (if $model == "deepseek-v4.1-flash-1214" then {
+                        name: "DeepSeek V4.1 Flash 1214",
+                        limit: { context: 1000000, output: 384000 },
+                        capabilities: {
+                          tools: true,
+                          input: ["text", "image"],
+                          output: ["text"],
+                          temperature: true,
+                          reasoning: { supported: true }
+                        }
+                      } else {
+                        name: $model,
+                        limit: { context: 200000, output: 32000 },
+                        capabilities: {
+                          tools: true,
+                          input: ["text", "image"],
+                          output: ["text"]
+                        }
+                      } end)
+                      + {
+                        variants: (if $protocol == "anthropic" then [
+                          { id: "off", body: { thinking: { type: "disabled" } } },
+                          { id: "low", body: { thinking: { type: "enabled" }, output_config: { effort: "low" } } },
+                          { id: "high", body: { thinking: { type: "enabled" }, output_config: { effort: "high" } } },
+                          { id: "max", body: { thinking: { type: "enabled" }, output_config: { effort: "max" } } }
+                        ] else [] end)
+                      }
+                    )
                   }
                 }
               }

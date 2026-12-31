@@ -142,6 +142,7 @@ format check tell you which files need it).
 - Never edit `.github/trulyopen/**`, `.github/workflows/**` or `.repos/**`.
 - Never add network calls, analytics endpoints, publish config, or weaken verification.
 - Keep the diff scoped to the items above; do not reformat unrelated files or rewrite docs.
+- Do not modify `.github/trulyopen/verify.mjs`, the workflow files, or the agent configuration.
 - If upstream has moved or renamed a file, find the equivalent implementation by searching for
   the symbols/strings in the gates and preserve the required outcome.
 
