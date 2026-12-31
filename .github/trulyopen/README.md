@@ -82,3 +82,6 @@ issue.
   fork's `vX.Y.Z` tag to the verified source commit (fork clones inherit upstream tags).
 - T3 Connect / relay login is kept working by reading the public Clerk/relay identifiers from the
   upstream `.env.example` at build time.
+- Update version discovery (`server.getNpmRelease` / “Update everything” / track switching) reads
+  the fork's GitHub Releases index instead of the upstream npm `t3` package. The RPC and
+  `npmReleaseLookup` capability names are kept for wire compatibility.

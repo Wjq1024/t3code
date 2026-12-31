@@ -513,6 +513,26 @@ expectAbsent(
   [["upstream release repository", /pingdotgg\/t3code/]],
   "fork-update-source",
 );
+expectPresent(
+  "apps/server/src/cloud/npmRelease.ts",
+  /cliReleaseIndexPageUrl/,
+  "fork-release-metadata",
+  "fork GitHub Releases index lookup",
+);
+expectAbsent(
+  "apps/server/src/cloud/npmRelease.ts",
+  [
+    ["upstream npm registry", /registry\.npmjs\.org/],
+    ["npm CLI lookup", /"view"|npm view/],
+    ["upstream npm package metadata", /t3@\$\{/],
+  ],
+  "fork-release-metadata",
+);
+expectAbsent(
+  "packages/contracts/src/server.ts",
+  [["stale npm registry error copy", /Could not check the configured npm registry/]],
+  "fork-release-metadata",
+);
 pass("CLI/server/SSH/installer downloads and links resolve to the fork repository");
 
 expectAbsent(

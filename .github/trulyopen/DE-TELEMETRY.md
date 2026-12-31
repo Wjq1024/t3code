@@ -206,6 +206,17 @@ releases, never upstream `pingdotgg/t3code`:
   URLs at `https://github.com/Wjq1024/t3code/...`.
 - `apps/server/src/provider/ModelManifest.ts`: point `MODEL_MANIFEST_URL` at
   `https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/apps/server/src/provider/model-manifest.json`.
+- `apps/server/src/cloud/npmRelease.ts`: resolve `latest`, `nightly` and exact-version release
+  metadata from the fork GitHub Releases index using `cliReleaseIndexPageUrl`,
+  `cliReleaseTagUrl` and `newestCliReleaseVersion` from `@t3tools/shared/cliRelease`; never call
+  `registry.npmjs.org`, spawn `npm view`, or read upstream `t3` package metadata. Return only the
+  version (database migration metadata is intentionally unavailable); missing/draft releases
+  return `null`. Update `apps/server/src/cloud/npmRelease.test.ts`. Keep the RPC name and
+  `npmReleaseLookup` capability for wire compatibility, and update user-facing copy in
+  `apps/server/src/cloud/npmRelease.ts`, `packages/contracts/src/server.ts`,
+  `apps/web/src/state/npmRelease.ts` and
+  `apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx` from “npm registry” to
+  “release source” (update all web locale catalogs with `i18n:generate` and translations).
 - `packaging/aur/scripts/release.sh` and both `packaging/aur/*/PKGBUILD` files: use
   `Wjq1024/t3code` for release API, LICENSE and AppImage URLs; update
   `scripts/aur-release.test.ts`.
@@ -285,6 +296,8 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   scripts/build-desktop-artifact.test.ts \
   scripts/install.test.ts \
   scripts/aur-release.test.ts \
+  apps/server/src/cloud/npmRelease.test.ts \
+  apps/web/src/state/npmRelease.test.ts \
   apps/web/src/lib/backgroundActivityReporter.test.ts \
   apps/web/src/lib/bootError.test.ts \
   packages/shared/src/cliRelease.test.ts \

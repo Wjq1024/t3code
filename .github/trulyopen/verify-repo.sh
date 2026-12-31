@@ -28,6 +28,8 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   scripts/build-desktop-artifact.test.ts \
   scripts/install.test.ts \
   scripts/aur-release.test.ts \
+  apps/server/src/cloud/npmRelease.test.ts \
+  apps/web/src/state/npmRelease.test.ts \
   apps/web/src/lib/backgroundActivityReporter.test.ts \
   apps/web/src/lib/bootError.test.ts \
   packages/shared/src/cliRelease.test.ts \
