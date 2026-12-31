@@ -413,6 +413,11 @@ jobs:
             '{
               "$schema": "https://opencode.ai/config.json",
               model: ("trulyopen/" + $model),
+              permission: {
+                question: "deny",
+                websearch: "deny",
+                webfetch: "deny"
+              },
               providers: {
                 trulyopen: {
                   name: "TrulyOpen Agent",

@@ -194,6 +194,15 @@ export function validateWorkflowText(text) {
       prepare,
       /EXPECTED_AUTOMATION_SHA:\s*\$\{\{ steps\.automation_hash\.outputs\.runtime \}\}/,
     );
+    const configureStep = stepById(prepare, "configure");
+    for (const tool of ["question", "websearch", "webfetch"]) {
+      requirePattern(
+        errors,
+        `configure must deny the ${tool} tool for non-interactive runs`,
+        configureStep,
+        new RegExp(`${tool}:\\s*"deny"`),
+      );
+    }
     const configureIndex = prepare.indexOf("- id: configure");
     const preflightIndex = prepare.indexOf("- name: Preflight agent model");
     const hashIndex = prepare.indexOf("- id: automation_hash");

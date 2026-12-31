@@ -168,7 +168,10 @@ exposing secrets or raw logs.
   receive no signing secrets (`release-desktop.yml` is called without `secrets:`). Audit
   subagents run under `env -i` with baseline `SHELL=/bin/bash`, `USER`, `LOGNAME`, `TERM`,
   `TMPDIR` and `LANG`, their fresh HOME/config directories, and only the controlled model API
-  key—never `GITHUB_*`, `OPENCODE_CONFIG*` or GitHub tokens. Prompt documents (`AUDIT.md`,
+  key—never `GITHUB_*`, `OPENCODE_CONFIG*` or GitHub tokens. The generated OpenCode config
+  denies the interactive `question` tool and network `websearch`/`webfetch` tools so unattended
+  runs cannot stall on input forms (for example an unconfigured Web Search provider choice) or
+  send repository data to arbitrary URLs. Prompt documents (`AUDIT.md`,
   `DE-TELEMETRY.md`) and every inline initial/repair prompt are intentionally detailed and locked
   by static tests. Timeouts: 5400 s (90 min) per audit subagent inside a 100-minute audit step;
   7200 s (120 min) per repair subagent inside a 130-minute repair step; initial agent/repair also

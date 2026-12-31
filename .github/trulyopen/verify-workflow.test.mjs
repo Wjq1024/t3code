@@ -596,3 +596,12 @@ NodeTest.test("audit subagent retry and sanitized error summary are locked", () 
     "r1_audit must emit a sanitized error summary on failure",
   );
 });
+
+NodeTest.test("non-interactive agent tools are denied in generated provider config", () => {
+  for (const tool of ["question", "websearch", "webfetch"]) {
+    expectError(
+      mutate(`                ${tool}: "deny"`, `                ${tool}: "allow"`),
+      `configure must deny the ${tool} tool for non-interactive runs`,
+    );
+  }
+});
