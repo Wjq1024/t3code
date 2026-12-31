@@ -20,11 +20,17 @@ release pipeline:
 
 Set these under **Settings → Secrets and variables → Actions** in the fork:
 
-| Kind     | Name                       | Value                                                                                                                                                             |
-| -------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Variable | `TRULYOPEN_AGENT_BASE_URL` | OpenAI-compatible API base URL, for example `https://api.deepseek.com/v1`, `https://openrouter.ai/api/v1`, or `https://dashscope.aliyuncs.com/compatible-mode/v1` |
-| Variable | `TRULYOPEN_AGENT_MODEL`    | Model id at that endpoint, for example `deepseek-chat` or `anthropic/claude-sonnet-4.5`                                                                           |
-| Secret   | `TRULYOPEN_AGENT_API_KEY`  | API key for that endpoint (sent to OpenCode as `TRULYOPEN_AGENT_API_KEY`)                                                                                         |
+| Kind     | Name                       | Value                                                                                                                                                         |
+| -------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Variable | `TRULYOPEN_AGENT_PROTOCOL` | `anthropic` (default) for Claude Messages API compatible endpoints, or `openai` for OpenAI Chat Completions compatible endpoints                              |
+| Variable | `TRULYOPEN_AGENT_BASE_URL` | API base URL. Anthropic: `https://api.anthropic.com/v1` (include `/v1`; OpenCode appends `/messages`). OpenAI-compatible: `https://api.deepseek.com/v1`, etc. |
+| Variable | `TRULYOPEN_AGENT_MODEL`    | Model id at that endpoint, for example `claude-sonnet-4-5` (Anthropic) or `deepseek-chat` (OpenAI-compatible)                                                 |
+| Secret   | `TRULYOPEN_AGENT_API_KEY`  | API key for that endpoint (sent to OpenCode as `TRULYOPEN_AGENT_API_KEY`)                                                                                     |
+
+When `TRULYOPEN_AGENT_PROTOCOL` is unset the workflow uses Anthropic's Claude Messages
+protocol (`@opencode/ai/providers/anthropic-compatible`). Set it to `openai` to use an
+OpenAI-compatible provider instead. For the Anthropic protocol, the base URL must include `/v1`
+(for example `https://api.anthropic.com/v1` or a Claude-compatible gateway URL ending in `/v1`).
 
 Enable GitHub Actions for the fork and give `GITHUB_TOKEN` read/write permissions
 (**Settings → Actions → General → Workflow permissions → Read and write permissions**). A

@@ -186,6 +186,7 @@ jobs:
         if: needs.resolve.outputs.skip_agent != 'true'
         shell: bash
         env:
+          AGENT_PROTOCOL: ${{ vars.TRULYOPEN_AGENT_PROTOCOL || 'anthropic' }}
           AGENT_BASE_URL: ${{ vars.TRULYOPEN_AGENT_BASE_URL }}
           AGENT_MODEL: ${{ inputs.model || vars.TRULYOPEN_AGENT_MODEL }}
           AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
@@ -199,10 +200,19 @@ jobs:
             echo "::error::Missing agent configuration: ${missing[*]}. See .github/trulyopen/README.md."
             exit 1
           fi
+          case "${AGENT_PROTOCOL}" in
+            anthropic) agent_package="@opencode/ai/providers/anthropic-compatible" ;;
+            openai) agent_package="@opencode/ai/providers/openai-compatible" ;;
+            *)
+              echo "::error::vars.TRULYOPEN_AGENT_PROTOCOL must be 'anthropic' or 'openai' (got '${AGENT_PROTOCOL}')."
+              exit 1
+              ;;
+          esac
           mkdir -p "$HOME/.config/opencode"
           jq -n \
             --arg baseUrl "${AGENT_BASE_URL}" \
             --arg model "${AGENT_MODEL}" \
+            --arg package "${agent_package}" \
             '{
               "$schema": "https://opencode.ai/config.json",
               model: ("trulyopen/" + $model),
@@ -210,13 +220,14 @@ jobs:
                 trulyopen: {
                   name: "TrulyOpen Agent",
                   env: ["TRULYOPEN_AGENT_API_KEY"],
-                  package: "@opencode/ai/providers/openai-compatible",
+                  package: $package,
                   settings: { baseURL: $baseUrl },
                   models: { ($model): { name: $model } }
                 }
               }
             }' > "$HOME/.config/opencode/opencode.json"
           echo "TRULYOPEN_AGENT_MODEL_ID=trulyopen/${AGENT_MODEL}" >> "$GITHUB_ENV"
+          echo "Agent protocol: ${AGENT_PROTOCOL} (${agent_package}); model: ${AGENT_MODEL}"
 
       - name: Run de-telemetry agent
         if: needs.resolve.outputs.skip_agent != 'true'
