@@ -1063,6 +1063,7 @@ for (const [rel, patterns] of [
       ["mandatory audit rounds", /at least 5 independent audit rounds/i],
       ["final audited SHA gate", /SOURCE_SHA/],
       ["audit_rounds input", /audit_rounds/],
+      ["sanitized per-dimension diagnostics", /diagnostics\.json/],
     ],
   ],
   [
@@ -1071,6 +1072,8 @@ for (const [rel, patterns] of [
       ["audit_rounds input", /audit_rounds/],
       ["5-round gate", /5 independent audit rounds|five independent audit rounds|5 audit rounds/i],
       ["audit report artifact", /trulyopen-audit-report/],
+      ["sanitized per-dimension diagnostics", /diagnostics\.json/],
+      ["compatible release naming", /vX\.Y\.Z/],
     ],
   ],
   [

@@ -515,7 +515,7 @@ jobs:
           if ! timeout --kill-after=30 5400 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -603,7 +603,7 @@ jobs:
           if ! timeout --kill-after=30 2400 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -713,7 +713,7 @@ jobs:
         name: Audit round 1 (parallel A/B/C/D independent reviewers)
         if: steps.audit_loop_init.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -749,8 +749,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-1"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 1, dimension ${dim}, candidate commit ${sha}."
@@ -762,20 +765,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 1
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 1."
             exit 1
@@ -790,10 +813,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 1
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r1_validate
         name: Validate audit round 1 reports
@@ -861,7 +882,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -991,7 +1012,7 @@ jobs:
         name: Audit round 2 (parallel A/B/C/D independent reviewers)
         if: steps.r1_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -1027,8 +1048,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-2"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 2, dimension ${dim}, candidate commit ${sha}."
@@ -1040,20 +1064,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 2
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 2."
             exit 1
@@ -1068,10 +1112,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 2
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r2_validate
         name: Validate audit round 2 reports
@@ -1139,7 +1181,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -1269,7 +1311,7 @@ jobs:
         name: Audit round 3 (parallel A/B/C/D independent reviewers)
         if: steps.r2_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -1305,8 +1347,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-3"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 3, dimension ${dim}, candidate commit ${sha}."
@@ -1318,20 +1363,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 3
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 3."
             exit 1
@@ -1346,10 +1411,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 3
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r3_validate
         name: Validate audit round 3 reports
@@ -1417,7 +1480,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -1547,7 +1610,7 @@ jobs:
         name: Audit round 4 (parallel A/B/C/D independent reviewers)
         if: steps.r3_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -1583,8 +1646,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-4"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 4, dimension ${dim}, candidate commit ${sha}."
@@ -1596,20 +1662,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 4
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 4."
             exit 1
@@ -1624,10 +1710,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 4
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r4_validate
         name: Validate audit round 4 reports
@@ -1695,7 +1779,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -1825,7 +1909,7 @@ jobs:
         name: Audit round 5 (parallel A/B/C/D independent reviewers)
         if: steps.r4_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -1861,8 +1945,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-5"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 5, dimension ${dim}, candidate commit ${sha}."
@@ -1874,20 +1961,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 5
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 5."
             exit 1
@@ -1902,10 +2009,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 5
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r5_validate
         name: Validate audit round 5 reports
@@ -1973,7 +2078,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -2103,7 +2208,7 @@ jobs:
         name: Audit round 6 (parallel A/B/C/D independent reviewers)
         if: steps.r5_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -2139,8 +2244,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-6"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 6, dimension ${dim}, candidate commit ${sha}."
@@ -2152,20 +2260,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 6
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 6."
             exit 1
@@ -2180,10 +2308,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 6
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r6_validate
         name: Validate audit round 6 reports
@@ -2251,7 +2377,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -2381,7 +2507,7 @@ jobs:
         name: Audit round 7 (parallel A/B/C/D independent reviewers)
         if: steps.r6_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -2417,8 +2543,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-7"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 7, dimension ${dim}, candidate commit ${sha}."
@@ -2430,20 +2559,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 7
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 7."
             exit 1
@@ -2458,10 +2607,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 7
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r7_validate
         name: Validate audit round 7 reports
@@ -2529,7 +2676,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -2659,7 +2806,7 @@ jobs:
         name: Audit round 8 (parallel A/B/C/D independent reviewers)
         if: steps.r7_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -2695,8 +2842,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-8"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 8, dimension ${dim}, candidate commit ${sha}."
@@ -2708,20 +2858,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 8
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 8."
             exit 1
@@ -2736,10 +2906,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 8
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r8_validate
         name: Validate audit round 8 reports
@@ -2807,7 +2975,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -2937,7 +3105,7 @@ jobs:
         name: Audit round 9 (parallel A/B/C/D independent reviewers)
         if: steps.r8_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -2973,8 +3141,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-9"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 9, dimension ${dim}, candidate commit ${sha}."
@@ -2986,20 +3157,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 9
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 9."
             exit 1
@@ -3014,10 +3205,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 9
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r9_validate
         name: Validate audit round 9 reports
@@ -3085,7 +3274,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -3215,7 +3404,7 @@ jobs:
         name: Audit round 10 (parallel A/B/C/D independent reviewers)
         if: steps.r9_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -3251,8 +3440,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-10"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 10, dimension ${dim}, candidate commit ${sha}."
@@ -3264,20 +3456,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 10
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 10."
             exit 1
@@ -3292,10 +3504,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 10
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r10_validate
         name: Validate audit round 10 reports
@@ -3363,7 +3573,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -3493,7 +3703,7 @@ jobs:
         name: Audit round 11 (parallel A/B/C/D independent reviewers)
         if: steps.r10_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -3529,8 +3739,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-11"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 11, dimension ${dim}, candidate commit ${sha}."
@@ -3542,20 +3755,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 11
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 11."
             exit 1
@@ -3570,10 +3803,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 11
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r11_validate
         name: Validate audit round 11 reports
@@ -3641,7 +3872,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -3771,7 +4002,7 @@ jobs:
         name: Audit round 12 (parallel A/B/C/D independent reviewers)
         if: steps.r11_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -3807,8 +4038,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-12"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 12, dimension ${dim}, candidate commit ${sha}."
@@ -3820,20 +4054,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 12
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 12."
             exit 1
@@ -3848,10 +4102,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 12
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r12_validate
         name: Validate audit round 12 reports
@@ -3919,7 +4171,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -4049,7 +4301,7 @@ jobs:
         name: Audit round 13 (parallel A/B/C/D independent reviewers)
         if: steps.r12_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -4085,8 +4337,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-13"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 13, dimension ${dim}, candidate commit ${sha}."
@@ -4098,20 +4353,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 13
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 13."
             exit 1
@@ -4126,10 +4401,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 13
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r13_validate
         name: Validate audit round 13 reports
@@ -4197,7 +4470,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -4327,7 +4600,7 @@ jobs:
         name: Audit round 14 (parallel A/B/C/D independent reviewers)
         if: steps.r13_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -4363,8 +4636,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-14"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 14, dimension ${dim}, candidate commit ${sha}."
@@ -4376,20 +4652,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 14
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 14."
             exit 1
@@ -4404,10 +4700,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 14
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r14_validate
         name: Validate audit round 14 reports
@@ -4475,7 +4769,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
@@ -4605,7 +4899,7 @@ jobs:
         name: Audit round 15 (parallel A/B/C/D independent reviewers)
         if: steps.r14_finalize.outputs.continue == 'true'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
           PATH: ${{ steps.toolchain.outputs.path }}
           BASH_ENV: ""
@@ -4641,8 +4935,11 @@ jobs:
           report_dir="$AUTOMATION_DIR/audit-report/round-15"
           rm -rf "$round_dir" "$report_dir"
           mkdir -p "$raw_dir" "$report_dir"
-          declare -a pids=()
-          for dim in A B C D; do
+          declare -a dims=(A B C D)
+          declare -A pids=() start_epochs=() started_times=()
+          diag_dir="$round_dir/diagnostics"
+          mkdir -p "$diag_dir"
+          for dim in "${dims[@]}"; do
             prompt="$round_dir/prompt-${dim}.md"
             {
               echo "Independent audit round 15, dimension ${dim}, candidate commit ${sha}."
@@ -4654,20 +4951,40 @@ jobs:
             agent_home="$round_dir/home-${dim}"
             mkdir -p "$agent_home/config/opencode" "$agent_home/cache" "$agent_home/data" "$agent_home/tmp"
             cp "$AUTOMATION_DIR/agent-config/opencode/opencode.json" "$agent_home/config/opencode/opencode.json"
-            ( timeout --kill-after=30 720 env -i \
+            started_times[$dim]="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            start_epochs[$dim]="$(date +%s)"
+            ( timeout --kill-after=30 1800 env -i \
                 PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
                 XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-                TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+                SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
                 OPENCODE_DISABLE_FREE_MODELS=1 \
                 TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
                 TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \
                 TRULYOPEN_AGENT_API_KEY="$TRULYOPEN_AGENT_API_KEY" \
                 "$OPENCODE_BIN" run --auto --model "$TRULYOPEN_AGENT_MODEL_ID" "$(cat "$prompt")" \
                 > "$raw_dir/agent-${dim}.log" 2>&1 ) &
-            pids+=("$!")
+            pids[$dim]=$!
           done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for dim in "${dims[@]}"; do
+            rc=0
+            wait "${pids[$dim]}" || rc=$?
+            ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            end_epoch="$(date +%s)"
+            duration_seconds=$((end_epoch - start_epochs[$dim]))
+            timed_out=false
+            if (( rc == 124 || rc == 137 )); then
+              timed_out=true
+            fi
+            if (( rc != 0 )); then
+              failed=1
+            fi
+            printf '{"dimension":"%s","started_at":"%s","ended_at":"%s","duration_seconds":%d,"exit_code":%d,"timed_out":%s}\n' "$dim" "${started_times[$dim]}" "$ended_at" "$duration_seconds" "$rc" "$timed_out" > "$diag_dir/dim-${dim}.json"
+          done
+          check_automation
+          rm -rf "$report_dir"
+          mkdir -p "$report_dir"
+          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 15
           if (( failed )); then
             echo "::error::An audit subagent failed or timed out in round 15."
             exit 1
@@ -4682,10 +4999,8 @@ jobs:
             exit 1
           fi
           check_automation
-          rm -rf "$report_dir"
-          mkdir -p "$report_dir"
           node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round 15
-          rm -rf "$raw_dir" "$round_dir"/home-*
+          rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*
 
       - id: r15_validate
         name: Validate audit round 15 reports
@@ -4753,7 +5068,7 @@ jobs:
           if ! timeout --kill-after=30 1200 env -i \
             PATH="$PATH" HOME="$agent_home" XDG_CONFIG_HOME="$agent_home/config" \
             XDG_CACHE_HOME="$agent_home/cache" XDG_DATA_HOME="$agent_home/data" \
-            TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+            SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="$agent_home/tmp" LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
             OPENCODE_DISABLE_FREE_MODELS=1 \
             TRULYOPEN_VERIFY_SCRIPT="$AUTOMATION_DIR/verify.mjs" \
             TRULYOPEN_VERIFY_REPO_SCRIPT="$AUTOMATION_DIR/verify-repo.sh" \

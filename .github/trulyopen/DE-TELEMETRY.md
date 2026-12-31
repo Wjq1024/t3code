@@ -321,13 +321,18 @@ the final `SOURCE_SHA`.
   commits the repair as a new candidate commit. The next round must start from that new candidate;
   the candidate SHA must change whenever findings are fixed. A failed repair, failed verification,
   invalid/inconsistent report, timeout, or unexpected difference fails closed and blocks build and
-  publish.
+  publish. Each audit subagent has a 30-minute hard timeout inside a 45-minute audit step; every
+  round writes a sanitized `round-N/diagnostics.json` (per-dimension start/end time, duration,
+  exit code, timeout flag and short error category) before failing, so failed runs still upload
+  safe diagnostics without API keys, tokens, environment dumps or raw logs.
 - Audit reports are sanitized and saved as the `trulyopen-audit-report` artifact. Each round
   records its candidate SHA, round number, findings, retained-item justifications, and (when
   applicable) a sanitized repair summary. Reports and artifacts must never contain API keys,
   tokens, credentials, environment-variable dumps, or raw sensitive logs. The model API key is
   injected only into the controlled audit/repair agent processes; verification, clean-checkout
-  validation, dependency installation, push, build and publish never receive it.
+  validation, dependency installation, push, build and publish never receive it. Audit agents run
+  under `env -i` with fresh HOME/config directories and baseline `SHELL`, `USER`, `LOGNAME`,
+  `TERM`, `TMPDIR`, `LANG` only; never `GITHUB_*`, `OPENCODE_CONFIG*` or GitHub tokens.
 - A round 5 finding does not release the gate: extra rounds (6, 7, ... until a clean round) run
   automatically. Any commit or change after the last audited SHA invalidates the audit and is
   blocked by the final audit gate. There is no bypass via `skip_agent`, `force`, reused refs, or

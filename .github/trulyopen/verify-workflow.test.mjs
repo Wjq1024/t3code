@@ -177,7 +177,7 @@ NodeTest.test(
     expectError(secretInPublish, "publish must not receive the agent secret");
 
     const auditWithoutEnvIsolation = mutate(
-      "          ( timeout --kill-after=30 720 env -i \\",
+      "          ( timeout --kill-after=30 1800 env -i \\",
       "          ( timeout --kill-after=30 720 \\",
     );
     expectError(auditWithoutEnvIsolation, "r1_audit must use env -i and a fresh HOME/config");
@@ -226,5 +226,55 @@ NodeTest.test(
       "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true' && needs.resolve.outputs.skip_agent != 'true'",
     );
     expectError(phaseBypass, "r1_audit must be gated on the audit loop condition");
+  },
+);
+
+NodeTest.test(
+  "audit timeout, baseline env and failure diagnostics diagnostics cannot regress",
+  () => {
+    const loweredSubagentTimeout = baseWorkflow.replaceAll(
+      "timeout --kill-after=30 1800 env -i",
+      "timeout --kill-after=30 720 env -i",
+    );
+    expectError(loweredSubagentTimeout, "r1_audit must timeout each subagent at 1800 seconds");
+
+    const loweredAuditStepTimeout = mutate(
+      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 45",
+      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 25",
+    );
+    expectError(loweredAuditStepTimeout, "r1_audit step timeout must be 45 minutes");
+
+    const missingShell = baseWorkflow.replaceAll(
+      "SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR=",
+      "TMPDIR=",
+    );
+    expectError(missingShell, "r1_audit env -i must set SHELL=/bin/bash");
+
+    const forbiddenGithubEnv = baseWorkflow.replaceAll(
+      "                OPENCODE_DISABLE_FREE_MODELS=1 \\\n                TRULYOPEN_VERIFY_SCRIPT=",
+      '                OPENCODE_DISABLE_FREE_MODELS=1 \\\n                GITHUB_TOKEN="$GH_TOKEN" \\\n                TRULYOPEN_VERIFY_SCRIPT=',
+    );
+    expectError(forbiddenGithubEnv, "r1_audit env -i must not receive GITHUB_");
+
+    const missingDiagnostics = mutate(
+      '          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 1\n',
+      "",
+    );
+    expectError(
+      missingDiagnostics,
+      "r1_audit must write sanitized failure diagnostics before exiting",
+    );
+
+    const missingTimingField = baseWorkflow.replaceAll('"duration_seconds":%d', '"duration":%d');
+    expectError(missingTimingField, "r1_audit must record per-dimension duration_seconds");
+
+    const unsafePrepareTimeout = mutate(
+      "    timeout-minutes: 360\n    permissions:\n      actions: read\n      contents: read\n    outputs:",
+      "    timeout-minutes: 420\n    permissions:\n      actions: read\n      contents: read\n    outputs:",
+    );
+    expectError(
+      unsafePrepareTimeout,
+      "prepare job timeout must not exceed the 360-minute GitHub-hosted job cap",
+    );
   },
 );

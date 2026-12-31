@@ -30,6 +30,10 @@ release pipeline:
    into rounds 6+ until a complete round is clean on the final candidate. Sanitized reports
    (candidate SHA, round, findings, repair summary, retained justifications; never API keys,
    tokens, environment dumps, or raw logs) are uploaded as the `trulyopen-audit-report` artifact.
+   Each round also writes sanitized `round-N/diagnostics.json` with per-dimension A/B/C/D
+   start/end times, duration, exit code, timeout flag and short error category; this file is
+   generated before failing an audit step, so the always-uploaded artifact contains safe failure
+   diagnostics even when a subagent times out or crashes.
 5. The final audit gate requires at least 5 successful rounds, a clean last round, and
    `audit_sha == SOURCE_SHA`; any commit after the last audit invalidates it. A separate
    `verify_candidate` job then re-runs the full verification suite on a clean checkout in a fresh
@@ -98,7 +102,8 @@ if a published release already exists). A leftover draft release from a partial 
 deleted by `notify_failure` and replaced automatically on the next attempt; a `force`
 replacement uploads and verifies its staged draft before deleting the old published release. A successful publish closes
 the matching issue. The sanitized `trulyopen-audit-report` artifact is uploaded even for failed
-runs so the failing round's safe report can be inspected without exposing secrets.
+runs so the failing round's safe report or `diagnostics.json` summary can be inspected without
+exposing secrets or raw logs.
 
 ## Notes
 
@@ -107,6 +112,10 @@ runs so the failing round's safe report can be inspected without exposing secret
   workflows after 60 days without repository activity; each release publishes a release and
   pushes a branch, which keeps the repository active, but re-enable the workflow if it ever
   stops on inactivity.
+- Release naming stays compatible: the published Git tag is `vX.Y.Z` (for example `v0.1.18`)
+  and the release title is `T3 Code X.Y.Z (trulyopen)`; it is intentionally not renamed to
+  `vX.Y.Z-trulyopen`, because built-in CLI/server version discovery, update URLs and install
+  scripts resolve assets by the upstream-compatible `vX.Y.Z` tag.
 - The upstream tag is built with `release_channel: preview` to skip upstream signing
   requirements; macOS and Windows installers are therefore unsigned and carry no updater feed.
   Desktop auto-updates are hard-disabled in production (only the explicit local
@@ -133,6 +142,13 @@ runs so the failing round's safe report can be inspected without exposing secret
   commit hooks are disabled and history changes are rejected. The fresh `verify_candidate` job
   and clean `push_source` job run no untrusted agent code; push credentials use an askpass helper
   and never appear in URLs/argv/logs. Build jobs receive no signing secrets
-  (`release-desktop.yml` is called without `secrets:`). Timeouts: 20 min per audit subagent,
-  20 min per round repair, 30 min per round verification, and a 6-hour prepare job cap; at most
-  15 rounds total (5-10 target plus extra rounds) and one repair pass per round bound model cost.
+  (`release-desktop.yml` is called without `secrets:`). Audit subagents run under `env -i` with
+  baseline `SHELL=/bin/bash`, `USER`, `LOGNAME`, `TERM`, `TMPDIR` and `LANG`, their fresh HOME/config
+  directories, and only the controlled model API key—never `GITHUB_*`, `OPENCODE_CONFIG*` or
+  GitHub tokens. Timeouts: 1800 s (30 min) per audit subagent, 45 min per audit step, 20 min per
+  round repair command (30 min step), 30 min per round verification, and the 360-minute (6 h)
+  GitHub-hosted prepare job hard cap; at most 15 rounds total (5-10 target plus extra rounds) and
+  one repair pass per round bound model cost. Risk: in the absolute worst case five rounds each
+  approaching 30 min of audit plus 30 min of verification (and possible repairs) can approach or
+  exceed the 6 h job cap; GitHub terminates the job fail-closed, no gate is skipped, and the run
+  must be dispatched again after addressing the cause.

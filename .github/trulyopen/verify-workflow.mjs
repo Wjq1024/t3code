@@ -132,6 +132,10 @@ export function validateWorkflowText(text) {
       prepareHead,
       /TRULYOPEN_AGENT_API_KEY/,
     );
+    const prepareTimeout = /timeout-minutes:\s*(\d+)/.exec(prepareHead);
+    if (!prepareTimeout || Number(prepareTimeout[1]) > 360) {
+      errors.push("prepare job timeout must not exceed the 360-minute GitHub-hosted job cap");
+    }
     for (const [output, expression] of [
       ["audit_sha", "steps.finalize.outputs.audit_sha"],
       ["audit_rounds_completed", "steps.finalize.outputs.audit_rounds_completed"],
@@ -198,6 +202,12 @@ export function validateWorkflowText(text) {
       "sanitized audit report upload must use if: always()",
       prepare,
       /- name: Upload sanitized audit reports\s*\n\s+if: always\(\)/,
+    );
+    requirePattern(
+      errors,
+      "failure diagnostics must be written inside the always-uploaded audit-report directory",
+      prepare,
+      /--out "\$report_dir\/diagnostics\.json"/,
     );
     const finalize = stepById(prepare, "finalize");
     requirePattern(
@@ -305,6 +315,12 @@ export function validateWorkflowText(text) {
       );
       requirePattern(
         errors,
+        `${label} must set baseline shell/user/terminal env vars`,
+        block,
+        /SHELL=\/bin\/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR="\$agent_home\/tmp" LANG=C\.UTF-8/,
+      );
+      requirePattern(
+        errors,
         `${label} must receive the controlled agent API key`,
         block,
         /TRULYOPEN_AGENT_API_KEY:\s*\$\{\{ secrets\.TRULYOPEN_AGENT_API_KEY \}\}/,
@@ -362,7 +378,7 @@ export function validateWorkflowText(text) {
         errors,
         `r${round}_audit must launch four fresh sessions in A/B/C/D`,
         audit,
-        /for dim in A B C D; do/,
+        /declare -a dims=\(A B C D\)[\s\S]{0,200}?for dim in "\$\{dims\[@\]\}"; do/,
       );
       requirePattern(
         errors,
@@ -372,10 +388,68 @@ export function validateWorkflowText(text) {
       );
       requirePattern(
         errors,
-        `r${round}_audit must timeout each subagent`,
+        `r${round}_audit step timeout must be 45 minutes`,
         audit,
-        /timeout --kill-after=30 720 env -i/,
+        /^        timeout-minutes: 45\s*$/m,
       );
+      requirePattern(
+        errors,
+        `r${round}_audit must timeout each subagent at 1800 seconds`,
+        audit,
+        /timeout --kill-after=30 1800 env -i/,
+      );
+      const envInvocation =
+        /timeout --kill-after=30 1800 env -i[\s\S]{0,2000}?"\$OPENCODE_BIN"/.exec(audit)?.[0] ?? "";
+      if (!envInvocation) {
+        errors.push(`r${round}_audit is missing the sanitized env -i OpenCode invocation`);
+      } else {
+        for (const requiredEnv of [
+          "SHELL=/bin/bash",
+          "USER=runner",
+          "LOGNAME=runner",
+          "TERM=",
+          "TMPDIR=",
+          "LANG=",
+        ]) {
+          if (!envInvocation.includes(requiredEnv)) {
+            errors.push(`r${round}_audit env -i must set ${requiredEnv}`);
+          }
+        }
+        for (const forbiddenEnv of ["GITHUB_", "OPENCODE_CONFIG", "GH_TOKEN", "secrets."]) {
+          if (envInvocation.includes(forbiddenEnv)) {
+            errors.push(`r${round}_audit env -i must not receive ${forbiddenEnv}`);
+          }
+        }
+      }
+      for (const field of [
+        "started_at",
+        "ended_at",
+        "duration_seconds",
+        "exit_code",
+        "timed_out",
+      ]) {
+        if (!audit.includes(`"${field}"`)) {
+          errors.push(`r${round}_audit must record per-dimension ${field}`);
+        }
+      }
+      if (
+        !audit.includes(
+          `audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round ${round}`,
+        )
+      ) {
+        errors.push(`r${round}_audit must write sanitized failure diagnostics before exiting`);
+      }
+      {
+        const diagIndex = audit.indexOf('audit-gate.mjs" diagnostics');
+        const failureIndex = audit.indexOf(
+          `An audit subagent failed or timed out in round ${round}`,
+        );
+        if (diagIndex === -1 || failureIndex === -1 || diagIndex > failureIndex) {
+          errors.push(
+            `r${round}_audit must generate diagnostics before failing on subagent errors`,
+          );
+        }
+      }
       requirePattern(
         errors,
         `r${round}_audit must verify a clean checkout at start`,
@@ -398,7 +472,7 @@ export function validateWorkflowText(text) {
         errors,
         `r${round}_audit must delete raw logs/reports`,
         audit,
-        /rm -rf "\$raw_dir" "\$round_dir"\/home-\*/,
+        /rm -rf "\$raw_dir" "\$diag_dir" "\$round_dir"\/home-\*/,
       );
       requirePattern(
         errors,

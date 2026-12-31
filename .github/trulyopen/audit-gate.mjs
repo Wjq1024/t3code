@@ -11,6 +11,16 @@ export const MAX_TARGET_ROUNDS = 10;
 export const MAX_EXTRA_ROUNDS = 5;
 export const MAX_AUDIT_ROUNDS = MAX_TARGET_ROUNDS + MAX_EXTRA_ROUNDS;
 const MAX_REPORT_BYTES = 1024 * 1024;
+const MAX_DIAGNOSTIC_BYTES = 8 * 1024;
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+const DIAGNOSTIC_KEYS = [
+  "dimension",
+  "duration_seconds",
+  "ended_at",
+  "exit_code",
+  "started_at",
+  "timed_out",
+];
 
 const SEVERITIES = new Set(["blocker", "high", "medium", "low", "info"]);
 const FINDING_STATUSES = new Set(["real", "fixed", "retained"]);
@@ -47,6 +57,26 @@ const readReportFile = (file) => {
     );
   }
   return extractJson(NodeFS.readFileSync(file, "utf8"));
+};
+const readDiagnosticFile = (file) => {
+  if (!NodeFS.existsSync(file))
+    throw new Error(`missing diagnostic file ${NodePath.basename(file)}`);
+  const stat = NodeFS.lstatSync(file);
+  if (!stat.isFile() || stat.size > MAX_DIAGNOSTIC_BYTES) {
+    throw new Error(
+      `${NodePath.basename(file)} is not a regular diagnostic file under ${MAX_DIAGNOSTIC_BYTES} bytes`,
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+  } catch {
+    throw new Error(`${NodePath.basename(file)} is not valid JSON`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${NodePath.basename(file)} must be a JSON object`);
+  }
+  return parsed;
 };
 const normalizeRawInput = (value, secret) => sanitizeValue(value, secret ?? "");
 const writeText = (file, value) => {
@@ -750,6 +780,78 @@ const commandRecordRound = (args) => {
   if (result.error) throw new Error(result.error);
 };
 
+const commandDiagnostics = (args) => {
+  const dir = requiredArg(args, "dir");
+  const out = requiredArg(args, "out");
+  const sha = requiredArg(args, "sha");
+  const round = Number(requiredArg(args, "round"));
+  if (!SHA_RE.test(sha)) throw new Error("invalid --sha");
+  if (!Number.isInteger(round) || round < 1) throw new Error("invalid --round");
+  if (!NodeFS.existsSync(dir)) throw new Error("diagnostic input directory is missing");
+  const dirStat = NodeFS.lstatSync(dir);
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+    throw new Error("diagnostic input directory must be a real directory");
+  }
+  const entries = [];
+  for (const dimension of DIMENSIONS) {
+    const raw = readDiagnosticFile(NodePath.join(dir, `dim-${dimension}.json`));
+    const keys = Object.keys(raw).sort();
+    if (
+      keys.length !== DIAGNOSTIC_KEYS.length ||
+      keys.some((key, index) => key !== DIAGNOSTIC_KEYS[index])
+    ) {
+      throw new Error(`dim-${dimension}.json contains unsupported fields`);
+    }
+    if (raw.dimension !== dimension) throw new Error(`dim-${dimension}.json dimension mismatch`);
+    if (typeof raw.started_at !== "string" || !ISO_TIMESTAMP_RE.test(raw.started_at)) {
+      throw new Error(`dim-${dimension}.json started_at is invalid`);
+    }
+    if (typeof raw.ended_at !== "string" || !ISO_TIMESTAMP_RE.test(raw.ended_at)) {
+      throw new Error(`dim-${dimension}.json ended_at is invalid`);
+    }
+    if (
+      !Number.isInteger(raw.duration_seconds) ||
+      raw.duration_seconds < 0 ||
+      raw.duration_seconds > 24 * 60 * 60
+    ) {
+      throw new Error(`dim-${dimension}.json duration_seconds is invalid`);
+    }
+    if (!Number.isInteger(raw.exit_code) || raw.exit_code < 0 || raw.exit_code > 255) {
+      throw new Error(`dim-${dimension}.json exit_code is invalid`);
+    }
+    if (typeof raw.timed_out !== "boolean") {
+      throw new Error(`dim-${dimension}.json timed_out must be a boolean`);
+    }
+    const timedOut = raw.timed_out || raw.exit_code === 124 || raw.exit_code === 137;
+    const status = timedOut ? "timed_out" : raw.exit_code === 0 ? "ok" : "failed";
+    const category = timedOut
+      ? "timeout"
+      : raw.exit_code === 0
+        ? "ok"
+        : raw.exit_code === 127
+          ? "command_not_found"
+          : "agent_error";
+    entries.push({
+      dimension,
+      started_at: raw.started_at,
+      ended_at: raw.ended_at,
+      duration_seconds: raw.duration_seconds,
+      exit_code: raw.exit_code,
+      timed_out: timedOut,
+      status,
+      category,
+    });
+  }
+  const summary = {
+    round,
+    candidate_sha: sha,
+    generated_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+    all_succeeded: entries.every((entry) => entry.status === "ok"),
+    dimensions: entries,
+  };
+  writeText(out, `${JSON.stringify(summary, null, 2)}\n`);
+};
+
 const commandFinalGate = (args) => {
   const stateFile = requiredArg(args, "state");
   const head = requiredArg(args, "head");
@@ -781,6 +883,9 @@ const main = () => {
       break;
     case "final-gate":
       commandFinalGate(args);
+      break;
+    case "diagnostics":
+      commandDiagnostics(args);
       break;
     default:
       throw new Error(`unknown command: ${command ?? ""}`);

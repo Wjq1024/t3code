@@ -601,3 +601,118 @@ NodeTest.test(
     NodeAssert.match(missingRepair.stderr, /repair-summary\.json/);
   },
 );
+
+NodeTest.test("diagnostics command emits only sanitized per-dimension timing/exit metadata", () => {
+  const scratch = makeTemp();
+  const diagDir = NodePath.join(scratch, "diagnostics");
+  NodeFS.mkdirSync(diagDir, { recursive: true });
+  const rows = {
+    A: { exit_code: 0, timed_out: false, duration_seconds: 21 },
+    B: { exit_code: 124, timed_out: true, duration_seconds: 1800 },
+    C: { exit_code: 1, timed_out: false, duration_seconds: 7 },
+    D: { exit_code: 127, timed_out: false, duration_seconds: 2 },
+  };
+  for (const [dimension, row] of Object.entries(rows)) {
+    writeJson(NodePath.join(diagDir, `dim-${dimension}.json`), {
+      dimension,
+      started_at: "2027-01-01T00:00:00Z",
+      ended_at: "2027-01-01T00:01:00Z",
+      ...row,
+    });
+  }
+  const out = NodePath.join(scratch, "diagnostics.json");
+  const result = runCli([
+    "diagnostics",
+    "--dir",
+    diagDir,
+    "--out",
+    out,
+    "--sha",
+    SHA_A,
+    "--round",
+    "1",
+  ]);
+  NodeAssert.equal(result.status, 0, result.stderr);
+  const summary = JSON.parse(NodeFS.readFileSync(out, "utf8"));
+  NodeAssert.deepEqual(Object.keys(summary).sort(), [
+    "all_succeeded",
+    "candidate_sha",
+    "dimensions",
+    "generated_at",
+    "round",
+  ]);
+  NodeAssert.equal(summary.round, 1);
+  NodeAssert.equal(summary.candidate_sha, SHA_A);
+  NodeAssert.equal(summary.all_succeeded, false);
+  const byDim = Object.fromEntries(summary.dimensions.map((entry) => [entry.dimension, entry]));
+  NodeAssert.equal(byDim.A.status, "ok");
+  NodeAssert.equal(byDim.A.category, "ok");
+  NodeAssert.equal(byDim.B.status, "timed_out");
+  NodeAssert.equal(byDim.B.timed_out, true);
+  NodeAssert.equal(byDim.B.category, "timeout");
+  NodeAssert.equal(byDim.C.status, "failed");
+  NodeAssert.equal(byDim.C.category, "agent_error");
+  NodeAssert.equal(byDim.D.category, "command_not_found");
+  for (const entry of summary.dimensions) {
+    NodeAssert.deepEqual(Object.keys(entry).sort(), [
+      "category",
+      "dimension",
+      "duration_seconds",
+      "ended_at",
+      "exit_code",
+      "started_at",
+      "status",
+      "timed_out",
+    ]);
+  }
+
+  // Extra fields (such as raw logs or prompt fragments) are rejected rather than copied.
+  writeJson(NodePath.join(diagDir, "dim-A.json"), {
+    dimension: "A",
+    started_at: "2027-01-01T00:00:00Z",
+    ended_at: "2027-01-01T00:01:00Z",
+    duration_seconds: 1,
+    exit_code: 0,
+    timed_out: false,
+    raw_log: "must not be accepted",
+  });
+  const extra = runCli([
+    "diagnostics",
+    "--dir",
+    diagDir,
+    "--out",
+    out,
+    "--sha",
+    SHA_A,
+    "--round",
+    "1",
+  ]);
+  NodeAssert.notEqual(extra.status, 0);
+  NodeAssert.match(extra.stderr, /unsupported fields/);
+
+  // Symlinked diagnostic files are rejected.
+  const real = NodePath.join(scratch, "real-dim-A.json");
+  writeJson(real, {
+    dimension: "A",
+    started_at: "2027-01-01T00:00:00Z",
+    ended_at: "2027-01-01T00:01:00Z",
+    duration_seconds: 1,
+    exit_code: 0,
+    timed_out: false,
+  });
+  NodeFS.rmSync(NodePath.join(diagDir, "dim-A.json"));
+  NodeFS.symlinkSync(real, NodePath.join(diagDir, "dim-A.json"));
+  const symlink = runCli([
+    "diagnostics",
+    "--dir",
+    diagDir,
+    "--out",
+    out,
+    "--sha",
+    SHA_A,
+    "--round",
+    "1",
+  ]);
+  NodeAssert.notEqual(symlink.status, 0);
+  NodeAssert.match(symlink.stderr, /regular diagnostic file/);
+});
