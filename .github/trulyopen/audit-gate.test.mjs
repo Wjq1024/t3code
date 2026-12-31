@@ -446,6 +446,46 @@ NodeTest.test("sanitize scrubs environment assignments and accepts the report", 
   NodeAssert.match(reportA.summary, /checked command output/);
   NodeAssert.match(reportA.verification[0], /\[REDACTED_ENV\]/);
   NodeAssert.equal(reportA.verification[1], "node verify.mjs --root .: passed");
+
+  // A dumped environment line containing a real credential is scrubbed as a whole line,
+  // never copied into the artifact and never rejects an otherwise valid report.
+  const scratch2 = makeTemp();
+  const rawDir2 = NodePath.join(scratch2, "raw");
+  const outDir2 = NodePath.join(scratch2, "out");
+  const realToken = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+  for (const dimension of DIMENSIONS) {
+    writeJson(
+      NodePath.join(rawDir2, `report-${dimension}.json`),
+      makeReport({
+        dimension,
+        verification:
+          dimension === "B"
+            ? [`GITHUB_TOKEN=${realToken}`, "node verify.mjs --root .: passed"]
+            : ["ok"],
+      }),
+    );
+  }
+  const scrubbedResult = runCli([
+    "sanitize",
+    "--raw-dir",
+    rawDir2,
+    "--out-dir",
+    outDir2,
+    "--sha",
+    SHA_A,
+    "--round",
+    "1",
+  ]);
+  NodeAssert.equal(scrubbedResult.status, 0, scrubbedResult.stderr);
+  for (const dimension of DIMENSIONS) {
+    const text = NodeFS.readFileSync(NodePath.join(outDir2, `report-${dimension}.json`), "utf8");
+    NodeAssert.equal(text.includes(realToken), false);
+  }
+  NodeAssert.match(
+    JSON.parse(NodeFS.readFileSync(NodePath.join(outDir2, "report-B.json"), "utf8"))
+      .verification[0],
+    /\[REDACTED_ENV\]/,
+  );
 });
 
 NodeTest.test("real credentials are rejected fail-closed and never enter the artifact", () => {

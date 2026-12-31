@@ -362,15 +362,8 @@ NodeTest.test("C/D security and gate fixes are locked by static invariants", () 
 NodeTest.test(
   "verify-repo and verify.mjs include the audit-mandated package and scan coverage",
   () => {
-    const repoRoot = NodePath.resolve(here, "../..");
-    const verifyRepo = NodeFS.readFileSync(
-      NodePath.join(repoRoot, ".github/trulyopen/verify-repo.sh"),
-      "utf8",
-    );
-    const verifyScript = NodeFS.readFileSync(
-      NodePath.join(repoRoot, ".github/trulyopen/verify.mjs"),
-      "utf8",
-    );
+    const verifyRepo = NodeFS.readFileSync(NodePath.join(here, "verify-repo.sh"), "utf8");
+    const verifyScript = NodeFS.readFileSync(NodePath.join(here, "verify.mjs"), "utf8");
     for (const required of ["packages/ssh/src", "packages/provider-core/src"]) {
       NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must check ${required}`);
     }
@@ -395,10 +388,7 @@ NodeTest.test(
         `verify.mjs must include scan coverage ${required}`,
       );
     }
-    const auditGate = NodeFS.readFileSync(
-      NodePath.join(repoRoot, ".github/trulyopen/audit-gate.mjs"),
-      "utf8",
-    );
+    const auditGate = NodeFS.readFileSync(NodePath.join(here, "audit-gate.mjs"), "utf8");
     NodeAssert.equal(
       auditGate.includes("changed_files"),
       false,

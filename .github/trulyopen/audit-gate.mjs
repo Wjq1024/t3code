@@ -98,6 +98,16 @@ const scrubEnvAssignments = (value) =>
     })
     .join("\n");
 
+const scrubEnvValue = (value) => {
+  if (typeof value === "string") return scrubEnvAssignments(value);
+  if (Array.isArray(value)) return value.map((entry) => scrubEnvValue(entry));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, scrubEnvValue(entry)]),
+    );
+  }
+  return value;
+};
 const findCredentialMaterial = (value, secret) => {
   if (typeof value === "string") {
     if (secret && secret.length >= 8 && value.includes(secret)) return "protected API key";
@@ -296,13 +306,14 @@ const commandSanitize = (args) => {
     const rawFile = NodePath.join(rawDir, `report-${dimension}.json`);
     try {
       const rawParsed = readReportFile(rawFile);
-      const credential = findCredentialMaterial(rawParsed, secret);
+      const scrubbed = scrubEnvValue(rawParsed);
+      const credential = findCredentialMaterial(scrubbed, secret);
       if (credential) {
         throw new Error(
           `report-${dimension} contains prohibited credential material (${credential})`,
         );
       }
-      const parsed = normalizeRawInput(rawParsed, secret);
+      const parsed = normalizeRawInput(scrubbed, secret);
       if (secret && JSON.stringify(parsed).includes(secret)) {
         throw new Error(`report-${dimension} still contains protected secret material`);
       }
