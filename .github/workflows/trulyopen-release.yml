@@ -502,7 +502,7 @@ jobs:
       relay_url: ${{ needs.build_bundle.outputs.relay_url }}
       bundle_job: Build JS bundle
       label: macOS arm64
-      runner: macos-15
+      runner: macos-26
       platform: mac
       target: dmg
       arch: arm64
@@ -528,7 +528,7 @@ jobs:
       relay_url: ${{ needs.build_bundle.outputs.relay_url }}
       bundle_job: Build JS bundle
       label: macOS x64
-      runner: macos-15-intel
+      runner: macos-26
       platform: mac
       target: dmg
       arch: x64
