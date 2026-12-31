@@ -32,6 +32,11 @@ on:
         required: false
         default: ""
         type: string
+      variant:
+        description: "Optional thinking-strength variant for the Anthropic protocol: off, low, medium or high. Defaults to the provider default."
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: trulyopen-release
@@ -187,6 +192,7 @@ jobs:
         shell: bash
         env:
           AGENT_PROTOCOL: ${{ vars.TRULYOPEN_AGENT_PROTOCOL || 'anthropic' }}
+          AGENT_VARIANT: ${{ inputs.variant || vars.TRULYOPEN_AGENT_VARIANT || '' }}
           AGENT_BASE_URL: ${{ vars.TRULYOPEN_AGENT_BASE_URL }}
           AGENT_MODEL: ${{ inputs.model || vars.TRULYOPEN_AGENT_MODEL }}
           AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
@@ -208,11 +214,27 @@ jobs:
               exit 1
               ;;
           esac
+          model_id="trulyopen/${AGENT_MODEL}"
+          case "${AGENT_VARIANT}" in
+            "") ;;
+            off|low|medium|high)
+              if [[ "${AGENT_PROTOCOL}" != "anthropic" ]]; then
+                echo "::error::TRULYOPEN_AGENT_VARIANT is only supported with the anthropic protocol."
+                exit 1
+              fi
+              model_id="${model_id}#${AGENT_VARIANT}"
+              ;;
+            *)
+              echo "::error::TRULYOPEN_AGENT_VARIANT must be one of off, low, medium or high (got '${AGENT_VARIANT}')."
+              exit 1
+              ;;
+          esac
           mkdir -p "$HOME/.config/opencode"
           jq -n \
             --arg baseUrl "${AGENT_BASE_URL}" \
             --arg model "${AGENT_MODEL}" \
             --arg package "${agent_package}" \
+            --arg protocol "${AGENT_PROTOCOL}" \
             '{
               "$schema": "https://opencode.ai/config.json",
               model: ("trulyopen/" + $model),
@@ -222,12 +244,22 @@ jobs:
                   env: ["TRULYOPEN_AGENT_API_KEY"],
                   package: $package,
                   settings: { baseURL: $baseUrl },
-                  models: { ($model): { name: $model } }
+                  models: {
+                    ($model): {
+                      name: $model,
+                      variants: (if $protocol == "anthropic" then [
+                        { id: "off", body: { thinking: { type: "disabled" } } },
+                        { id: "low", body: { thinking: { type: "enabled", budget_tokens: 1024 } } },
+                        { id: "medium", body: { thinking: { type: "enabled", budget_tokens: 4096 } } },
+                        { id: "high", body: { thinking: { type: "enabled", budget_tokens: 16000 } } }
+                      ] else [] end)
+                    }
+                  }
                 }
               }
             }' > "$HOME/.config/opencode/opencode.json"
-          echo "TRULYOPEN_AGENT_MODEL_ID=trulyopen/${AGENT_MODEL}" >> "$GITHUB_ENV"
-          echo "Agent protocol: ${AGENT_PROTOCOL} (${agent_package}); model: ${AGENT_MODEL}"
+          echo "TRULYOPEN_AGENT_MODEL_ID=${model_id}" >> "$GITHUB_ENV"
+          echo "Agent protocol: ${AGENT_PROTOCOL} (${agent_package}); model: ${AGENT_MODEL}; variant: ${AGENT_VARIANT:-default}"
 
       - name: Run de-telemetry agent
         if: needs.resolve.outputs.skip_agent != 'true'

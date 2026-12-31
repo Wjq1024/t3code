@@ -25,6 +25,7 @@ Set these under **Settings → Secrets and variables → Actions** in the fork:
 | Variable | `TRULYOPEN_AGENT_PROTOCOL` | `anthropic` (default) for Claude Messages API compatible endpoints, or `openai` for OpenAI Chat Completions compatible endpoints                              |
 | Variable | `TRULYOPEN_AGENT_BASE_URL` | API base URL. Anthropic: `https://api.anthropic.com/v1` (include `/v1`; OpenCode appends `/messages`). OpenAI-compatible: `https://api.deepseek.com/v1`, etc. |
 | Variable | `TRULYOPEN_AGENT_MODEL`    | Model id at that endpoint, for example `claude-sonnet-4-5` (Anthropic) or `deepseek-chat` (OpenAI-compatible)                                                 |
+| Variable | `TRULYOPEN_AGENT_VARIANT`  | Optional Anthropic thinking variant: `off`, `low` (1024), `medium` (4096) or `high` (16000) thinking tokens. Unset uses the provider default.                 |
 | Secret   | `TRULYOPEN_AGENT_API_KEY`  | API key for that endpoint (sent to OpenCode as `TRULYOPEN_AGENT_API_KEY`)                                                                                     |
 
 When `TRULYOPEN_AGENT_PROTOCOL` is unset the workflow uses Anthropic's Claude Messages
