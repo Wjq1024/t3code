@@ -8,6 +8,9 @@
 
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import { validateWorkflowText } from "./verify-workflow.mjs";
 
 const args = process.argv.slice(2);
 let root = process.cwd();
@@ -1021,6 +1024,72 @@ pass(
   "mobile OTA, crash reports, Axiom tracing defaults, analytics ids and device capabilities are disabled",
 );
 pass("telemetry documentation matches removed telemetry and preserves OTLP export");
+
+// The release workflow must keep at least five independent audit rounds and gate every
+// downstream push/build/publish on the last clean audit SHA.
+const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+const workflowPath = [
+  NodePath.join(scriptDir, "trulyopen-release.yml"),
+  NodePath.resolve(root, ".github/workflows/trulyopen-release.yml"),
+].find((candidate) => NodeFS.existsSync(candidate));
+if (!workflowPath) {
+  fail("audit-workflow", "could not locate .github/workflows/trulyopen-release.yml");
+} else {
+  const workflowErrors = validateWorkflowText(NodeFS.readFileSync(workflowPath, "utf8"));
+  for (const error of workflowErrors) fail("audit-workflow", error);
+  if (workflowErrors.length === 0) {
+    pass(
+      "release workflow enforces at least 5 independent audit rounds, final SHA equality, secret isolation and protected paths",
+    );
+  }
+}
+for (const rel of [
+  "AUDIT.md",
+  "audit-gate.mjs",
+  "verify-workflow.mjs",
+  "audit-gate.test.mjs",
+  "verify-workflow.test.mjs",
+  "README.md",
+  "DE-TELEMETRY.md",
+]) {
+  if (!NodeFS.existsSync(NodePath.join(scriptDir, rel))) {
+    fail("audit-assets", `automation file ${rel} is missing`);
+  }
+}
+for (const [rel, patterns] of [
+  [
+    "DE-TELEMETRY.md",
+    [
+      ["mandatory audit rounds", /at least 5 independent audit rounds/i],
+      ["final audited SHA gate", /SOURCE_SHA/],
+      ["audit_rounds input", /audit_rounds/],
+    ],
+  ],
+  [
+    "README.md",
+    [
+      ["audit_rounds input", /audit_rounds/],
+      ["5-round gate", /5 independent audit rounds|five independent audit rounds|5 audit rounds/i],
+      ["audit report artifact", /trulyopen-audit-report/],
+    ],
+  ],
+  [
+    "AUDIT.md",
+    [
+      ["dimensions A-D", /A — Telemetry and outbound-data regression/],
+      ["evidence and retained justification", /justification/],
+      ["clean/issues_found status", /issues_found/],
+    ],
+  ],
+]) {
+  const text = NodeFS.readFileSync(NodePath.join(scriptDir, rel), "utf8");
+  for (const [label, pattern] of patterns) {
+    if (!pattern.test(text)) fail("audit-docs", `${rel} is missing ${label}`);
+  }
+}
+if (!failures.some((message) => message.startsWith("[audit-docs]"))) {
+  pass("audit workflow, spec, README and report template documentation are present");
+}
 
 if (failures.length > 0) {
   console.error(

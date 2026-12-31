@@ -7,7 +7,12 @@ repo_root="${1:-.}"
 verify_script="${2:?usage: verify-repo.sh <repo-root> <verify-script>}"
 
 cd "$repo_root"
-node "$verify_script" --root .
+verify_script_abs="$(cd "$(dirname "$verify_script")" && pwd)/$(basename "$verify_script")"
+audit_script_dir="$(dirname "$verify_script_abs")"
+node "$verify_script_abs" --root .
+TRULYOPEN_WORKFLOW_FILE="${TRULYOPEN_WORKFLOW_FILE:-}" node --test \
+  "$audit_script_dir/audit-gate.test.mjs" \
+  "$audit_script_dir/verify-workflow.test.mjs"
 ./node_modules/.bin/vp run check \
   apps/server/src \
   apps/server/testkit \

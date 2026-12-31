@@ -281,7 +281,9 @@ format check tell you which files need it).
 
 ### 8. Hard constraints
 
-- Never edit `.github/trulyopen/**`, `.github/workflows/**` or `.repos/**`.
+- Never edit `.github/trulyopen/**`, `.github/workflows/**`, `.repos/**`, `.opencode/**`,
+  `.agents/**`, `.claude/**`, `opencode.json`, `opencode.jsonc`, `AGENTS.md` or `CLAUDE.md`
+  (including nested copies).
 - Never edit `.env.example`, the root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
   `.repos/**`, or scripts outside this exact allowlist:
   `scripts/lib/public-config.ts`, `scripts/lib/public-config.test.ts`,
@@ -294,6 +296,47 @@ format check tell you which files need it).
 - If upstream has moved or renamed a file, find the equivalent implementation by searching for
   the symbols/strings in the gates and preserve the required outcome.
 
+### 9. Mandatory independent audit loop (workflow enforced)
+
+After the initial de-telemetry pass, the release workflow runs at least 5 independent audit rounds
+(`workflow_dispatch` input `audit_rounds`, default `5`, accepted range 5-10; the workflow continues
+extra rounds automatically after round 5 when needed, up to a hard cap of 15 rounds). The release
+cannot be built or published unless at least 5 independent audit rounds complete successfully and
+the last audit round is a complete **clean** audit of the final candidate commit whose SHA equals
+the final `SOURCE_SHA`.
+
+- Every round starts from the current candidate checkout with a clean working tree, uses fresh
+  OpenCode sessions/contexts (no previous session or report is treated as a conclusion), and runs
+  four independent read-only audits in parallel: **A** telemetry and outbound-data regression,
+  **B** backdoors, malicious code and supply chain, **C** GitHub Actions security and correctness,
+  and **D** verification gates, task spec and documentation consistency. The fixed per-round
+  prompt/checklist is `.github/trulyopen/AUDIT.md`.
+- Every finding must cite `path:line` or sanitized command evidence and be classified as `real`
+  (must be fixed in this round), `fixed` (already addressed, with evidence), or `retained` (with a
+  factual `justification`; high/blocker findings cannot be retained). Audit agents are read-only:
+  they must not modify the repository, git history, or automation files.
+- If any real finding exists, the workflow repairs it within the protected-path allowlist and
+  security rules below, runs the full verification suite (`verify-repo.sh`, focused tests and
+  `vp run check:changed base --compact`), rejects verification-side working-tree changes, and
+  commits the repair as a new candidate commit. The next round must start from that new candidate;
+  the candidate SHA must change whenever findings are fixed. A failed repair, failed verification,
+  invalid/inconsistent report, timeout, or unexpected difference fails closed and blocks build and
+  publish.
+- Audit reports are sanitized and saved as the `trulyopen-audit-report` artifact. Each round
+  records its candidate SHA, round number, findings, retained-item justifications, and (when
+  applicable) a sanitized repair summary. Reports and artifacts must never contain API keys,
+  tokens, credentials, environment-variable dumps, or raw sensitive logs. The model API key is
+  injected only into the controlled audit/repair agent processes; verification, clean-checkout
+  validation, dependency installation, push, build and publish never receive it.
+- A round 5 finding does not release the gate: extra rounds (6, 7, ... until a clean round) run
+  automatically. Any commit or change after the last audited SHA invalidates the audit and is
+  blocked by the final audit gate. There is no bypass via `skip_agent`, `force`, reused refs, or
+  shortened `audit_rounds`; those inputs still run the full audit loop. Static gates in
+  `.github/trulyopen/verify.mjs`, `verify-workflow.mjs`, and their tests ensure the workflow keeps
+  at least 5 rounds, the clean-final-SHA gate, per-round verification, secret isolation, and
+  protected-path checks. Per-round and total timeouts, the 15-round cap, one repair pass per round,
+  and the existing failure-issue fail-closed path bound cost and prevent unbounded loops.
+
 ## Verification (required before finishing)
 
 Run the full verification suite from the repository root and fix every failure:
@@ -302,10 +345,12 @@ Run the full verification suite from the repository root and fix every failure:
 bash "$TRULYOPEN_VERIFY_REPO_SCRIPT" . "$TRULYOPEN_VERIFY_SCRIPT"
 ```
 
+The script also runs the release-workflow static/audit-gate tests from the automation directory.
 If the script path is unavailable, run the same steps manually:
 
 ```bash
 node "$TRULYOPEN_VERIFY_SCRIPT" --root .
+node --test .github/trulyopen/audit-gate.test.mjs .github/trulyopen/verify-workflow.test.mjs
 ./node_modules/.bin/vp run check apps/server/src apps/server/testkit apps/server/stories apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src packages/shared/src packages/client-runtime/src packages/client-runtime/stories packages/client-runtime/testkit packages/contracts/src infra/relay/src scripts apps/server/vite.config.ts apps/web/vite.config.ts apps/desktop/vite.config.ts
 node scripts/i18n-check.ts apps/web apps/mobile apps/desktop
 node scripts/knip-check.ts

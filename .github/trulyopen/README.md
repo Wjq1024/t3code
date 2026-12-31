@@ -6,27 +6,44 @@ release pipeline:
 1. Every two hours (and on manual `workflow_dispatch`), the workflow asks GitHub for the latest
    stable release of `pingdotgg/t3code` (`vX.Y.Z`, excluding nightly/preview prereleases).
 2. If `vX.Y.Z` does not exist in this fork yet, a GitHub Actions job checks out the upstream
-   release tag and runs an OpenCode agent against `.github/trulyopen/DE-TELEMETRY.md` (or reuses
-   a previously verified `trulyopen` commit for the same tag).
-3. The agent removes product analytics/telemetry, client error reporting, relay tracing and
+   release tag and runs an OpenCode agent against `.github/trulyopen/DE-TELEMETRY.md` (or checks
+   out a previously generated `trulyopen` commit / `source_ref`; the independent audit rounds still
+   run on it).
+3. The initial agent removes product analytics/telemetry, client error reporting, relay tracing and
    auto-updates, and updates the i18n catalogs. Deterministic gates in
    `.github/trulyopen/verify.mjs`, package type checks, i18n, knip, formatting and focused tests
    (`.github/trulyopen/verify-repo.sh`) must pass; a failed verification triggers one automated
    repair attempt. The agent job has `contents: read`, strips project OpenCode/instructions files,
    uses a captured trusted toolchain/PATH for secret-bearing steps, and enforces an exact
    protected-path allowlist after a null-safe, no-rename diff check.
-4. A separate `verify_candidate` job re-runs the full verification suite on a clean checkout in a
-   fresh runner (no secrets) for the committed candidate. Only after that passes does
-   `push_source` push the verified commit from a clean repository with no hooks and an askpass
-   credential helper. Builds then produce Windows (x64/arm64), macOS (arm64/x64) and Linux
-   (x64/arm64) desktop artifacts plus CLI archives via `.github/workflows/release-desktop.yml`.
-5. `publish` validates the exact expected asset set, scans extracted CLI archives for forbidden
-   telemetry strings, verifies `SHA256SUMS` and uploaded asset size/digest/state, explicitly
-   creates/retargets the `vX.Y.Z` tag at the verified source before creating the draft (drafts do
-   not create git tags), stages `force` replacements under a temporary draft tag before deleting
-   the old release, and verifies the final tag/release. Reusing the upstream tag keeps built-in
-   CLI, server and SSH update/download URLs (`/releases/download/vX.Y.Z/...`) resolving to this
-   fork's telemetry-free archives.
+4. **At least 5 independent audit rounds** follow by default (`audit_rounds` defaults to `5`,
+   accepted 5-10; the workflow also runs up to 5 extra rounds, capped at 15 total, until a clean
+   round). Each round starts on the current candidate with a clean tree and launches fresh
+   OpenCode sessions in parallel for four independent review dimensions—A telemetry/outbound
+   regression, B backdoors/supply chain, C Actions security/correctness, and D gates/docs
+   consistency—using the fixed prompt in `.github/trulyopen/AUDIT.md`. Findings need evidence and
+   are classified as real, fixed, or retained (with justification). Any real finding is repaired
+   within the protected allowlist, verified with the full `verify-repo.sh` + focused tests +
+   `vp run check:changed base --compact`, committed as a new candidate, and the next round starts
+   from that new SHA. Every round must pass verification; failed repair, invalid reports,
+   timeouts, or unexplained differences block the run. Round 5 findings automatically continue
+   into rounds 6+ until a complete round is clean on the final candidate. Sanitized reports
+   (candidate SHA, round, findings, repair summary, retained justifications; never API keys,
+   tokens, environment dumps, or raw logs) are uploaded as the `trulyopen-audit-report` artifact.
+5. The final audit gate requires at least 5 successful rounds, a clean last round, and
+   `audit_sha == SOURCE_SHA`; any commit after the last audit invalidates it. A separate
+   `verify_candidate` job then re-runs the full verification suite on a clean checkout in a fresh
+   runner (no secrets) and re-checks the audit/SHA gate. Only after that passes does `push_source`
+   push the verified commit from a clean repository with no hooks and an askpass credential
+   helper. Builds then produce Windows (x64/arm64), macOS (arm64/x64) and Linux (x64/arm64)
+   desktop artifacts plus CLI archives via `.github/workflows/release-desktop.yml`.
+6. `publish` re-checks the final audit gate, validates the exact expected asset set, scans
+   extracted CLI archives for forbidden telemetry strings, verifies `SHA256SUMS` and uploaded asset
+   size/digest/state, explicitly creates/retargets the `vX.Y.Z` tag at the verified source before
+   creating the draft (drafts do not create git tags), stages `force` replacements under a
+   temporary draft tag before deleting the old release, and verifies the final tag/release.
+   Reusing the upstream tag keeps built-in CLI, server and SSH update/download URLs
+   (`/releases/download/vX.Y.Z/...`) resolving to this fork's telemetry-free archives.
 
 ## Required repository configuration
 
@@ -58,22 +75,30 @@ jobs fetch source and release assets without credentials.
 
 ## Manual runs
 
-- **Normal auto run:** do nothing; wait for the schedule, or dispatch with default inputs.
-- **First build of the locally prepared `trulyopen` branch (no agent):** dispatch with
+- **Normal auto run:** do nothing; wait for the schedule, or dispatch with default inputs
+  (`audit_rounds: "5"`).
+- **Raise the number of independent audit rounds:** dispatch with `audit_rounds: "6"`…`"10"`
+  (values below 5 are rejected; default 5). Extra rounds still run automatically if the last
+  required round finds real issues.
+- **First build of the locally prepared `trulyopen` branch (skip initial agent):** dispatch with
   `skip_agent: true`, `source_ref: trulyopen`, `upstream_tag: vX.Y.Z` (the tag the branch is
-  based on). The workflow checks that the ref descends from the upstream tag and runs the full
-  verification suite before building.
-- **Re-run the agent for a tag / replace a release:** dispatch with `force: true`.
+  based on). The workflow checks that the ref descends from the upstream tag and still runs all
+  independent audit rounds, final SHA gate, and clean verification before building.
+- **Re-run the agent for a tag / replace a release:** dispatch with `force: true` (the audit loop
+  still runs in full before anything is pushed, built or published).
 
 ## Failure handling
 
-If the agent, verification or any build fails, `notify_failure` opens (or comments on) an issue
-titled `trulyopen release failed: vX.Y.Z` (or `resolve` if resolution fails). Scheduled runs skip
-that tag while the issue is open to avoid repeated agent/API spend; fix the problem, close the
-issue, and dispatch manually (`force: true` if a published release already exists). A leftover
-draft release from a partial publish is deleted and replaced automatically on the next attempt;
-a `force` replacement uploads and verifies its staged draft before deleting the old published
-release. A successful publish closes the matching issue.
+If the initial agent, any audit round, report validation, repair, per-round verification, the
+final SHA gate, clean verification or any build fails, `notify_failure` opens (or comments on) an
+issue titled `trulyopen release failed: vX.Y.Z` (or `resolve` if resolution fails). Nothing is
+built or published on failure; scheduled runs skip that tag while the issue is open to avoid
+repeated agent/API spend. Fix the problem, close the issue, and dispatch manually (`force: true`
+if a published release already exists). A leftover draft release from a partial publish is
+deleted by `notify_failure` and replaced automatically on the next attempt; a `force`
+replacement uploads and verifies its staged draft before deleting the old published release. A successful publish closes
+the matching issue. The sanitized `trulyopen-audit-report` artifact is uploaded even for failed
+runs so the failing round's safe report can be inspected without exposing secrets.
 
 ## Notes
 
@@ -98,7 +123,16 @@ release. A successful publish closes the matching issue.
   returned, nightly lookups return nothing, and cross-track (Stable↔Nightly) switches are
   conservatively blocked; same-track server updates still work. The RPC and
   `npmReleaseLookup` capability names are kept for wire compatibility.
-- Security boundary: only the `prepare` agent steps receive `TRULYOPEN_AGENT_API_KEY`; verification
-  and repair verification run with no secret, and agent logs are not uploaded as artifacts. The
-  fresh `verify_candidate` job and clean `push_source` job run no untrusted agent code. Build jobs
-  receive no signing secrets (`release-desktop.yml` is called without `secrets:`).
+- Security boundary: only the controlled `prepare` agent/audit/repair/preflight steps receive
+  `TRULYOPEN_AGENT_API_KEY`; every verification step and repair verification run with no secret,
+  and agent raw logs/report inputs are never uploaded as artifacts (only sanitized round reports
+  are uploaded). Agent processes run under `env -i` with fresh per-invocation HOME/config
+  directories so sessions are independent and do not inherit GitHub output/environment files.
+  Automation files are integrity-hashed before and after agent steps. Each round enforces the
+  protected-path allowlist with null-safe `--no-renames` diffing and hidden-index-flag checks;
+  commit hooks are disabled and history changes are rejected. The fresh `verify_candidate` job
+  and clean `push_source` job run no untrusted agent code; push credentials use an askpass helper
+  and never appear in URLs/argv/logs. Build jobs receive no signing secrets
+  (`release-desktop.yml` is called without `secrets:`). Timeouts: 20 min per audit subagent,
+  20 min per round repair, 30 min per round verification, and a 6-hour prepare job cap; at most
+  15 rounds total (5-10 target plus extra rounds) and one repair pass per round bound model cost.

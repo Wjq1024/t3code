@@ -1,0 +1,873 @@
+#!/usr/bin/env node
+// Static invariants for the trulyopen release workflow. Runs without dependencies.
+
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+export const MIN_AUDIT_ROUNDS = 5;
+export const MAX_TARGET_ROUNDS = 10;
+export const MAX_AUDIT_ROUNDS = 15;
+
+const jobLines = (text) => text.split("\n");
+const jobBlock = (text, jobId) => {
+  const lines = jobLines(text);
+  const start = lines.findIndex((line) => line === `  ${jobId}:`);
+  if (start === -1) return "";
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^  [A-Za-z0-9_-]+:\s*$/.test(lines[index])) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start, end).join("\n");
+};
+const stepBlocks = (jobText) => {
+  const lines = jobText.split("\n");
+  const blocks = [];
+  let current = [];
+  const flush = () => {
+    if (current.length > 0) blocks.push(current.join("\n"));
+    current = [];
+  };
+  for (const line of lines) {
+    if (/^      - /.test(line)) {
+      flush();
+      current = [line];
+    } else if (current.length > 0) {
+      current.push(line);
+    }
+  }
+  flush();
+  return blocks;
+};
+const stepById = (jobText, id) =>
+  stepBlocks(jobText).find((block) => new RegExp(`^      - id: ${id}\\s*$`, "m").test(block)) ?? "";
+const stepByName = (jobText, name) =>
+  stepBlocks(jobText).find((block) =>
+    new RegExp(
+      `^(?:      - name: |        name: )${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`,
+      "m",
+    ).test(block),
+  ) ?? "";
+
+const has = (text, pattern) => pattern.test(text);
+const requirePattern = (errors, label, text, pattern) => {
+  if (!has(text, pattern)) errors.push(label);
+};
+const forbidPattern = (errors, label, text, pattern) => {
+  if (has(text, pattern)) errors.push(label);
+};
+
+export function validateWorkflowText(text) {
+  const errors = [];
+  requirePattern(errors, "workflow name is missing", text, /^name:\s*TrulyOpen release\s*$/m);
+  requirePattern(
+    errors,
+    "audit_rounds workflow input is missing",
+    text,
+    /^      audit_rounds:\s*$/m,
+  );
+  if (
+    !/^      audit_rounds:\s*\n(?:        [^\n]*\n){1,8}?        default:\s*["']?5["']?\s*$/m.test(
+      text,
+    )
+  ) {
+    errors.push('audit_rounds input must default to "5"');
+  }
+  for (const marker of ["AUDIT_ROUNDS_INPUT", "audit_rounds=", "audit_max_rounds="]) {
+    if (!text.includes(marker)) errors.push(`resolve audit_rounds handling is missing ${marker}`);
+  }
+  requirePattern(
+    errors,
+    "audit_rounds validation must reject values below 5",
+    text,
+    /\(\(\s*audit_rounds\s*<\s*5\s*\)\)/,
+  );
+  requirePattern(
+    errors,
+    "audit_rounds validation must cap the configured upper bound",
+    text,
+    /\(\(\s*audit_rounds\s*>\s*10\s*\)\)/,
+  );
+  requirePattern(
+    errors,
+    "resolve must cap audit_max_rounds at 15",
+    text,
+    /if\s*\(\(\s*audit_max_rounds\s*>\s*15\s*\)\);\s*then\s+audit_max_rounds=15/,
+  );
+  requirePattern(
+    errors,
+    "resolve must expose audit_rounds output",
+    text,
+    /echo\s+"audit_rounds=\$\{audit_rounds\}"/,
+  );
+  requirePattern(
+    errors,
+    "resolve must expose audit_max_rounds output",
+    text,
+    /echo\s+"audit_max_rounds=\$\{audit_max_rounds\}"/,
+  );
+
+  const prepare = jobBlock(text, "prepare");
+  if (!prepare) errors.push("prepare job is missing");
+  if (prepare) {
+    const prepareHead = prepare.split("    steps:")[0];
+    requirePattern(
+      errors,
+      "prepare job must have contents: read only",
+      prepareHead,
+      /permissions:\s*\n\s+actions:\s*read\s*\n\s+contents:\s*read/,
+    );
+    forbidPattern(
+      errors,
+      "prepare job must not have contents: write",
+      prepareHead,
+      /contents:\s*write/,
+    );
+    forbidPattern(
+      errors,
+      "prepare job must not expose the agent secret at job level",
+      prepareHead,
+      /TRULYOPEN_AGENT_API_KEY/,
+    );
+    for (const [output, expression] of [
+      ["audit_sha", "steps.finalize.outputs.audit_sha"],
+      ["audit_rounds_completed", "steps.finalize.outputs.audit_rounds_completed"],
+      ["audit_clean_round", "steps.finalize.outputs.audit_clean_round"],
+      ["automation_sha", "steps.automation_hash.outputs.tree"],
+    ]) {
+      requirePattern(
+        errors,
+        `prepare job output ${output} is missing`,
+        prepare,
+        new RegExp(`${output}:\\s*\\$\\{\\{ ${expression.replace(/\./g, "\\.")} \\}\\}`),
+      );
+    }
+    const automationHash = stepById(prepare, "automation_hash");
+    if (!automationHash) errors.push("automation_hash step is missing");
+    requirePattern(
+      errors,
+      "automation_hash must compute a tree digest output",
+      automationHash,
+      /echo\s+"tree=\$\{tree\}"\s*>>\s*"\$GITHUB_OUTPUT"/,
+    );
+    requirePattern(
+      errors,
+      "automation_hash must hash audit-gate/AUDIT/tests/workflow files",
+      automationHash,
+      /audit-gate\.mjs verify-workflow\.mjs audit-gate\.test\.mjs verify-workflow\.test\.mjs/,
+    );
+    requirePattern(
+      errors,
+      "prepare must run audit automation self-tests",
+      prepare,
+      /node --test "\$RUNNER_TEMP\/trulyopen\/audit-gate\.test\.mjs" "\$RUNNER_TEMP\/trulyopen\/verify-workflow\.test\.mjs"/,
+    );
+    requirePattern(
+      errors,
+      "prepare must stage the workflow file for self-tests/verification",
+      prepare,
+      /cp \.github\/workflows\/trulyopen-release\.yml "\$RUNNER_TEMP\/trulyopen\/trulyopen-release\.yml"/,
+    );
+    for (const stepId of ["audit_loop_init", "initial_candidate", "audit_final_gate"]) {
+      if (!stepById(prepare, stepId)) errors.push(`prepare step ${stepId} is missing`);
+    }
+    const finalGate = stepById(prepare, "audit_final_gate");
+    requirePattern(
+      errors,
+      "audit_final_gate must invoke final-gate with state, head and report-dir",
+      finalGate,
+      /audit-gate\.mjs"\s+final-gate[\s\S]{0,500}?--state[\s\S]{0,500}?--head[\s\S]{0,500}?--report-dir/,
+    );
+    requirePattern(
+      errors,
+      "prepare final gate must verify automation files",
+      finalGate,
+      /EXPECTED_AUTOMATION_SHA/,
+    );
+    requirePattern(
+      errors,
+      "prepare must upload sanitized audit reports even on failure",
+      prepare,
+      /name:\s*trulyopen-audit-report[\s\S]{0,400}?path:\s*\$\{\{ runner\.temp \}\}\/trulyopen\/audit-report/,
+    );
+    requirePattern(
+      errors,
+      "sanitized audit report upload must use if: always()",
+      prepare,
+      /- name: Upload sanitized audit reports\s*\n\s+if: always\(\)/,
+    );
+    const finalize = stepById(prepare, "finalize");
+    requirePattern(
+      errors,
+      "finalize must require final audit gate outputs",
+      finalize,
+      /AUDITED_SHA:\s*\$\{\{ steps\.audit_final_gate\.outputs\.audited_sha \}\}/,
+    );
+    requirePattern(
+      errors,
+      "finalize must require rounds/clean round outputs",
+      finalize,
+      /AUDIT_ROUNDS_COMPLETED:\s*\$\{\{ steps\.audit_final_gate\.outputs\.rounds_completed \}\}/,
+    );
+    requirePattern(
+      errors,
+      "finalize must require clean round output",
+      finalize,
+      /AUDIT_CLEAN_ROUND:\s*\$\{\{ steps\.audit_final_gate\.outputs\.clean_round \}\}/,
+    );
+    requirePattern(
+      errors,
+      "finalize must reject candidates that differ from the audited SHA",
+      finalize,
+      /\[\[ .*"\$\{AUDITED_SHA\}" != "\$\{sha\}"|"\$\{AUDITED_SHA\}" != "\$\{sha\}"/,
+    );
+    requirePattern(
+      errors,
+      "finalize must require at least 5 audit rounds",
+      finalize,
+      /AUDIT_ROUNDS_COMPLETED < 5/,
+    );
+    requirePattern(
+      errors,
+      "finalize must emit audit_sha output",
+      finalize,
+      /echo "audit_sha=\$\{AUDITED_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "finalize must reject a dirty working tree",
+      finalize,
+      /git status --porcelain/,
+    );
+
+    // Secret-bearing steps must be only the controlled agent/audit/repair/preflight steps.
+    const allowedSecretSteps = (block) =>
+      /^      - id: r\d+_(?:audit|repair)\s*$/m.test(block) ||
+      /^(?:      - name: |        name: )(?:Run de-telemetry agent|Repair agent changes|Preflight agent model)\s*$/m.test(
+        block,
+      );
+    for (const block of stepBlocks(prepare)) {
+      if (block.includes("secrets.TRULYOPEN_AGENT_API_KEY") && !allowedSecretSteps(block)) {
+        errors.push(
+          "a prepare step other than controlled agent/audit/repair/preflight receives the agent secret",
+        );
+        break;
+      }
+    }
+    const initialVerify = stepByName(
+      prepare,
+      "Verify agent changes (clean environment, no secret)",
+    );
+    const repairedVerify = stepByName(
+      prepare,
+      "Verify repaired agent changes (clean environment, no secret)",
+    );
+    for (const [label, block] of [
+      ["initial verification", initialVerify],
+      ["repaired verification", repairedVerify],
+    ]) {
+      if (!block) {
+        errors.push(`${label} step is missing`);
+        continue;
+      }
+      forbidPattern(
+        errors,
+        `${label} must not receive the agent secret or GitHub token`,
+        block,
+        /TRULYOPEN_AGENT_API_KEY|GH_TOKEN|secrets\./,
+      );
+      requirePattern(
+        errors,
+        `${label} must verify automation files`,
+        block,
+        /EXPECTED_AUTOMATION_SHA/,
+      );
+      requirePattern(errors, `${label} must run verify-repo.sh`, block, /verify-repo\.sh/);
+    }
+    for (const [label, block] of [
+      ["initial agent", stepByName(prepare, "Run de-telemetry agent")],
+      ["initial repair agent", stepByName(prepare, "Repair agent changes")],
+    ]) {
+      requirePattern(
+        errors,
+        `${label} must run OpenCode with a sanitized env -i environment`,
+        block,
+        /env -i/,
+      );
+      requirePattern(
+        errors,
+        `${label} must use a fresh HOME/config directory`,
+        block,
+        /HOME="\$agent_home"/,
+      );
+      requirePattern(
+        errors,
+        `${label} must receive the controlled agent API key`,
+        block,
+        /TRULYOPEN_AGENT_API_KEY:\s*\$\{\{ secrets\.TRULYOPEN_AGENT_API_KEY \}\}/,
+      );
+    }
+
+    // Audit rounds: six steps per round, sourced from the loop gate outputs.
+    const ids = new Map();
+    for (const match of prepare.matchAll(
+      /^      - id: r(\d+)_(audit|validate|repair|verify|commit|finalize)\s*$/gm,
+    )) {
+      const round = Number(match[1]);
+      const kind = match[2];
+      if (!ids.has(round)) ids.set(round, new Map());
+      ids.get(round).set(kind, true);
+    }
+    const rounds = [...ids.keys()].sort((a, b) => a - b);
+    if (rounds.length < MAX_AUDIT_ROUNDS) {
+      errors.push(
+        `workflow defines ${rounds.length} audit rounds; need ${MAX_AUDIT_ROUNDS} for 5-10 target plus extra rounds`,
+      );
+    }
+    for (let round = 1; round <= MAX_AUDIT_ROUNDS; round += 1) {
+      const kinds = ids.get(round);
+      for (const kind of ["audit", "validate", "repair", "verify", "commit", "finalize"]) {
+        if (!kinds?.has(kind)) errors.push(`missing audit round ${round} step r${round}_${kind}`);
+      }
+      if (!kinds) continue;
+      const prev =
+        round === 1
+          ? "steps.audit_loop_init.outputs.continue == 'true'"
+          : `steps.r${round - 1}_finalize.outputs.continue == 'true'`;
+      const audit = stepById(prepare, `r${round}_audit`);
+      const validate = stepById(prepare, `r${round}_validate`);
+      const repair = stepById(prepare, `r${round}_repair`);
+      const verify = stepById(prepare, `r${round}_verify`);
+      const commit = stepById(prepare, `r${round}_commit`);
+      const finalizeRound = stepById(prepare, `r${round}_finalize`);
+      for (const [kind, block, condition] of [
+        ["audit", audit, prev],
+        ["validate", validate, prev],
+        ["verify", verify, prev],
+        ["finalize", finalizeRound, prev],
+        ["repair", repair, `${prev} && steps.r${round}_validate.outputs.issues_found == 'true'`],
+        ["commit", commit, `${prev} && steps.r${round}_validate.outputs.issues_found == 'true'`],
+      ]) {
+        requirePattern(
+          errors,
+          `r${round}_${kind} must be gated on the audit loop condition`,
+          block,
+          new RegExp(`if:\\s*${condition.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m"),
+        );
+      }
+      requirePattern(
+        errors,
+        `r${round}_audit must launch four fresh sessions in A/B/C/D`,
+        audit,
+        /for dim in A B C D; do/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must use env -i and a fresh HOME/config`,
+        audit,
+        /env -i[\s\S]{0,500}?HOME="\$agent_home"[\s\S]{0,500}?XDG_CONFIG_HOME="\$agent_home\/config"/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must timeout each subagent`,
+        audit,
+        /timeout --kill-after=30 720 env -i/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must verify a clean checkout at start`,
+        audit,
+        /git status --porcelain/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must record the audited candidate SHA`,
+        audit,
+        /sha="\$\(git rev-parse HEAD\)"/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must sanitize reports`,
+        audit,
+        new RegExp(`audit-gate\\.mjs" sanitize[\\s\\S]{0,500}?--round ${round}`),
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must delete raw logs/reports`,
+        audit,
+        /rm -rf "\$raw_dir" "\$round_dir"\/home-\*/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must verify automation files before and after`,
+        audit,
+        /check_automation[\s\S]{0,5000}?check_automation/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_audit must receive the controlled agent API key`,
+        audit,
+        /TRULYOPEN_AGENT_API_KEY:\s*\$\{\{ secrets\.TRULYOPEN_AGENT_API_KEY \}\}/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_validate must evaluate reports against the audited SHA`,
+        validate,
+        new RegExp(
+          `audit-gate\\.mjs" evaluate[\\s\\S]{0,600}?--round ${round}[\\s\\S]{0,200}?--github-output`,
+        ),
+      );
+      requirePattern(
+        errors,
+        `r${round}_repair must use env -i with a timeout`,
+        repair,
+        /timeout --kill-after=30 1200 env -i/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_repair must include protected path allowlist`,
+        repair,
+        /Do not edit protected paths: \.github\/\*\*/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_repair must receive the controlled agent API key`,
+        repair,
+        /TRULYOPEN_AGENT_API_KEY:\s*\$\{\{ secrets\.TRULYOPEN_AGENT_API_KEY \}\}/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_repair must be followed by failure-closed verification`,
+        repair,
+        /exit 1/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_repair must not contain commit commands`,
+        repair,
+        /Do not commit, push, amend, or change git history/,
+      );
+      forbiddPatternSafe(errors, `r${round}_verify must not receive agent secrets`, verify);
+      requirePattern(
+        errors,
+        `r${round}_verify must run verify-repo.sh`,
+        verify,
+        /bash "\$AUTOMATION_DIR\/verify-repo\.sh" \. "\$AUTOMATION_DIR\/verify\.mjs"/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_verify must run check:changed`,
+        verify,
+        /pnpm_config_registry=https:\/\/registry\.npmjs\.org \.\/node_modules\/\.bin\/vp run check:changed base --compact/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_verify must verify automation files`,
+        verify,
+        /EXPECTED_AUTOMATION_SHA/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_verify must check hidden index flags`,
+        verify,
+        /git ls-files -v/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_verify must reject verification-side working tree changes`,
+        verify,
+        /Verification modified the working tree/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_commit must reject assume-unchanged/skip-worktree flags`,
+        commit,
+        /assume-unchanged\/skip-worktree/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_commit must reject protected paths with null-safe no-renames diff`,
+        commit,
+        /git diff --cached --no-renames --name-only -z/,
+      );
+      if (
+        !commit.includes("opencode\\.jsonc?$|AGENTS\\.md$|CLAUDE\\.md$") ||
+        !commit.includes("\\.opencode/|\\.agents/|\\.claude/")
+      ) {
+        errors.push(`r${round}_commit must protect project OpenCode/instructions config paths`);
+      }
+      requirePattern(
+        errors,
+        `r${round}_commit must disable git hooks`,
+        commit,
+        /git -c core\.hooksPath=\/dev\/null commit/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_commit must rebuild the candidate bundle`,
+        commit,
+        /bundle create "\$AUTOMATION_DIR\/candidate\.bundle"/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_finalize must record state through record-round`,
+        finalizeRound,
+        new RegExp(
+          `audit-gate\\.mjs" record-round[\\s\\S]{0,800}?--round ${round}[\\s\\S]{0,800}?--repair-files`,
+        ),
+      );
+      requirePattern(
+        errors,
+        `r${round}_finalize must use the audited SHA and loop outputs`,
+        finalizeRound,
+        /--audited-sha "\$\{\{ steps\.r[\d]+_audit\.outputs\.sha \}\}"[\s\S]{0,500}?--issues "\$\{\{ steps\.r[\d]+_validate\.outputs\.issues_found \}\}"/,
+      );
+    }
+  }
+
+  const verifyCandidate = jobBlock(text, "verify_candidate");
+  if (!verifyCandidate) errors.push("verify_candidate job is missing");
+  if (verifyCandidate) {
+    requirePattern(
+      errors,
+      "verify_candidate must depend on prepare",
+      verifyCandidate,
+      /needs:\s*\[resolve,\s*prepare\]/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must have contents: read",
+      verifyCandidate,
+      /contents:\s*read/,
+    );
+    forbidPattern(
+      errors,
+      "verify_candidate must not receive agent or GitHub secrets",
+      verifyCandidate,
+      /TRULYOPEN_AGENT_API_KEY|GH_TOKEN|secrets\./,
+    );
+    for (const marker of [
+      "AUDITED_SHA",
+      "SOURCE_SHA",
+      "AUDIT_ROUNDS_COMPLETED",
+      "AUDIT_CLEAN_ROUND",
+      "EXPECTED_AUTOMATION_SHA",
+    ]) {
+      if (!verifyCandidate.includes(marker)) {
+        errors.push(`verify_candidate must gate on ${marker}`);
+      }
+    }
+    requirePattern(
+      errors,
+      "verify_candidate must compare audited SHA to source SHA",
+      verifyCandidate,
+      /"\$\{AUDITED_SHA\}" != "\$\{SOURCE_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must require at least 5 audit rounds",
+      verifyCandidate,
+      /AUDIT_ROUNDS_COMPLETED < 5/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must require the final clean round",
+      verifyCandidate,
+      /"\$\{AUDIT_CLEAN_ROUND(?::-)?\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must copy and hash the workflow automation file",
+      verifyCandidate,
+      /cp \.github\/workflows\/trulyopen-release\.yml "\$RUNNER_TEMP\/trulyopen\/trulyopen-release\.yml"/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must accept multi-commit candidate ancestry",
+      verifyCandidate,
+      /git merge-base --is-ancestor "\$\{base_sha\}" "\$\{SOURCE_SHA\}"/,
+    );
+    forbidPattern(
+      errors,
+      "verify_candidate must not require a single-commit parent",
+      verifyCandidate,
+      /git rev-parse HEAD\^/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must run verify-repo.sh",
+      verifyCandidate,
+      /verify-repo\.sh/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must reject a modified checkout",
+      verifyCandidate,
+      /Clean verification modified the candidate checkout/,
+    );
+  }
+
+  const pushSource = jobBlock(text, "push_source");
+  if (!pushSource) errors.push("push_source job is missing");
+  if (pushSource) {
+    requirePattern(
+      errors,
+      "push_source must depend on verify_candidate",
+      pushSource,
+      /needs:\s*\[resolve,\s*prepare,\s*verify_candidate\]/,
+    );
+    requirePattern(errors, "push_source must own contents: write", pushSource, /contents:\s*write/);
+    forbidPattern(
+      errors,
+      "push_source must not receive the agent secret",
+      pushSource,
+      /TRULYOPEN_AGENT_API_KEY/,
+    );
+    requirePattern(
+      errors,
+      "push_source must require AUDITED_SHA == SOURCE_SHA",
+      pushSource,
+      /"\$\{AUDITED_SHA\}" != "\$\{SOURCE_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "push_source must require at least 5 audit rounds",
+      pushSource,
+      /AUDIT_ROUNDS_COMPLETED < 5/,
+    );
+    requirePattern(
+      errors,
+      "push_source must accept multi-commit candidate ancestry",
+      pushSource,
+      /git merge-base --is-ancestor "\$\{upstream_sha\}" "\$\{SOURCE_SHA\}"/,
+    );
+    forbidPattern(
+      errors,
+      "push_source must not require a single-commit parent",
+      pushSource,
+      /git rev-parse "\$\{SOURCE_SHA\}\^"/,
+    );
+    requirePattern(
+      errors,
+      "push_source must disable hooks",
+      pushSource,
+      /core\.hooksPath=\/dev\/null/,
+    );
+    requirePattern(errors, "push_source must use askpass", pushSource, /GIT_ASKPASS/);
+    requirePattern(
+      errors,
+      "push_source must push the repository URL without embedded credentials",
+      pushSource,
+      /push "https:\/\/github\.com\/\$\{GITHUB_REPOSITORY\}\.git"/,
+    );
+    forbidPattern(
+      errors,
+      "push_source must not embed credentials in a URL",
+      pushSource,
+      /https:\/\/[^"'\s]*@/,
+    );
+  }
+
+  const build = jobBlock(text, "build_bundle");
+  if (!build) errors.push("build_bundle job is missing");
+  if (build) {
+    requirePattern(
+      errors,
+      "build_bundle must depend on resolve, prepare, verify_candidate and push_source",
+      build,
+      /needs:\s*\[resolve,\s*prepare,\s*verify_candidate,\s*push_source\]/,
+    );
+    forbidPattern(
+      errors,
+      "build_bundle must not receive the agent secret",
+      build,
+      /TRULYOPEN_AGENT_API_KEY/,
+    );
+    requirePattern(
+      errors,
+      "build_bundle must gate on audited SHA",
+      build,
+      /"\$\{AUDITED_SHA\}" != "\$\{SOURCE_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "build_bundle must gate on at least 5 audit rounds",
+      build,
+      /AUDIT_ROUNDS_COMPLETED < 5/,
+    );
+    requirePattern(
+      errors,
+      "build_bundle must gate on the final clean round",
+      build,
+      /"\$\{AUDIT_CLEAN_ROUND(?::-)?\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+    );
+  }
+
+  const publish = jobBlock(text, "publish");
+  if (!publish) errors.push("publish job is missing");
+  if (publish) {
+    for (const dependency of ["prepare", "verify_candidate", "push_source", "build_bundle"]) {
+      requirePattern(
+        errors,
+        `publish must depend on ${dependency}`,
+        publish,
+        new RegExp(`needs:[\\s\\S]{0,500}?${dependency}[\\s\\S]{0,500}?runs-on:`),
+      );
+    }
+    forbidPattern(
+      errors,
+      "publish must not receive the agent secret",
+      publish,
+      /TRULYOPEN_AGENT_API_KEY/,
+    );
+    requirePattern(
+      errors,
+      "publish must require AUDITED_SHA == SOURCE_SHA",
+      publish,
+      /"\$\{AUDITED_SHA\}" != "\$\{SOURCE_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "publish must require at least 5 audit rounds",
+      publish,
+      /AUDIT_ROUNDS_COMPLETED < 5/,
+    );
+    requirePattern(
+      errors,
+      "publish must require the final clean round",
+      publish,
+      /"\$\{AUDIT_CLEAN_ROUND(?::-)?\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+    );
+    requirePattern(
+      errors,
+      "publish must enforce the audit gate before downloading assets",
+      publish,
+      /- name: Enforce final audit gate before release[\s\S]{0,1200}?- name: Download desktop artifacts/,
+    );
+    for (const marker of [
+      "retarget_tag",
+      "SHA256SUMS",
+      "gh release upload",
+      "--draft",
+      "make_latest=true",
+      "Removing leftover staging draft",
+      "Deleting leftover draft release",
+      "asset",
+    ]) {
+      if (!publish.includes(marker)) errors.push(`publish safety marker missing: ${marker}`);
+    }
+  }
+
+  for (const job of [
+    "desktop_mac_arm64",
+    "desktop_mac_x64",
+    "desktop_linux_x64",
+    "desktop_linux_arm64",
+    "desktop_win_x64",
+    "desktop_win_arm64",
+  ]) {
+    const block = jobBlock(text, job);
+    if (!block) {
+      errors.push(`${job} job is missing`);
+      continue;
+    }
+    requirePattern(
+      errors,
+      `${job} must use release-desktop.yml at the audited source SHA`,
+      block,
+      /ref:\s*\$\{\{ needs\.prepare\.outputs\.source_sha \}\}/,
+    );
+    forbidPattern(errors, `${job} must not pass secrets`, block, /^\s+secrets:/m);
+  }
+
+  for (const [jobId, block] of [
+    ["verify_candidate", verifyCandidate],
+    ["push_source", pushSource],
+    ["build_bundle", build],
+    ["publish", publish],
+  ]) {
+    if (block && /TRULYOPEN_AGENT_API_KEY/.test(block)) {
+      errors.push(`${jobId} leaks the agent API key`);
+    }
+  }
+
+  const failureJob = jobBlock(text, "notify_failure");
+  if (!failureJob) errors.push("notify_failure job is missing");
+  requirePattern(
+    errors,
+    "notify_failure must open/update a failure issue",
+    failureJob,
+    /gh issue (?:create|comment|list)/,
+  );
+  requirePattern(
+    errors,
+    "failure job must handle failed audit/verification",
+    failureJob,
+    /failure\(\)/,
+  );
+  requirePattern(
+    errors,
+    "notify_failure must clean unfinished draft releases",
+    failureJob,
+    /Remove unfinished draft release[\s\S]{0,1000}?gh release delete/,
+  );
+
+  // All actions must be pinned to immutable full commit SHAs.
+  for (const match of text.matchAll(/^\s+uses:\s+(\S+)(?:\s+#.*)?$/gm)) {
+    const uses = match[1];
+    if (uses.startsWith("./") || uses.startsWith("docker://")) continue;
+    if (!/@[0-9a-f]{40}$/.test(uses)) {
+      errors.push(`action is not pinned to a full commit SHA: ${uses}`);
+    }
+  }
+
+  for (const marker of [
+    "concurrency:",
+    "cancel-in-progress: false",
+    "timeout-minutes:",
+    "git ls-files -v",
+    "assume-unchanged/skip-worktree",
+    "--no-renames --name-only -z",
+    "core.hooksPath=/dev/null",
+    "GIT_ASKPASS",
+  ]) {
+    if (!text.includes(marker)) errors.push(`workflow safety marker missing: ${marker}`);
+  }
+  for (const command of ["sanitize", "evaluate", "record-round", "final-gate"]) {
+    if (!new RegExp(`audit-gate\\.mjs"?\\s+${command}|audit-gate\\.mjs\\s+${command}`).test(text)) {
+      errors.push(`workflow does not invoke audit-gate.mjs ${command}`);
+    }
+  }
+  return errors;
+}
+
+function forbiddPatternSafe(errors, label, block) {
+  if (/TRULYOPEN_AGENT_API_KEY|GH_TOKEN|secrets\./.test(block)) errors.push(label);
+}
+
+const main = () => {
+  const file = process.argv[2];
+  if (!file) throw new Error("usage: verify-workflow.mjs <workflow-file>");
+  const errors = validateWorkflowText(NodeFS.readFileSync(file, "utf8"));
+  if (errors.length > 0) {
+    console.error(`workflow verification failed (${errors.length} problem(s)):`);
+    for (const error of errors) console.error(`  - ${error}`);
+    process.exit(1);
+  }
+  console.log("workflow verification passed");
+};
+
+if (
+  process.argv[1] &&
+  NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url)
+) {
+  try {
+    main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
