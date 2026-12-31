@@ -44,7 +44,7 @@ on:
         type: string
 
 concurrency:
-  group: trulyopen-release
+  group: trulyopen-release-main
   cancel-in-progress: false
   queue: max
 
