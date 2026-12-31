@@ -10,7 +10,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { validateWorkflowText } from "./verify-workflow.mjs";
+import { validatePromptDocs, validateWorkflowText } from "./verify-workflow.mjs";
 
 const args = process.argv.slice(2);
 let root = process.cwd();
@@ -1057,9 +1057,14 @@ if (!workflowPath) {
 } else {
   const workflowErrors = validateWorkflowText(NodeFS.readFileSync(workflowPath, "utf8"));
   for (const error of workflowErrors) fail("audit-workflow", error);
-  if (workflowErrors.length === 0) {
+  const promptErrors = validatePromptDocs({
+    auditText: NodeFS.readFileSync(NodePath.join(scriptDir, "AUDIT.md"), "utf8"),
+    deText: NodeFS.readFileSync(NodePath.join(scriptDir, "DE-TELEMETRY.md"), "utf8"),
+  });
+  for (const error of promptErrors) fail("audit-prompts", error);
+  if (workflowErrors.length === 0 && promptErrors.length === 0) {
     pass(
-      "release workflow enforces at least 5 independent audit rounds, final SHA equality, secret isolation and protected paths",
+      "release workflow enforces 5+ audit rounds, final SHA equality, secret isolation, protected paths and detailed prompts",
     );
   }
 }

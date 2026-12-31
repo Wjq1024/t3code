@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
+import { scanTelemetry } from "./scan-telemetry.mjs";
 import {
   DIMENSIONS,
   MIN_AUDIT_ROUNDS,
@@ -612,48 +613,166 @@ NodeTest.test(
   },
 );
 
-NodeTest.test("prune removes unexpected files and symlinks from the report directory", () => {
-  const scratch = makeTemp();
-  const reportDir = NodePath.join(scratch, "audit-report");
-  NodeFS.mkdirSync(NodePath.join(reportDir, "round-1"), { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(reportDir, "round-1", "evil-dir"), { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(reportDir, "unexpected-dir"), { recursive: true });
-  const allowed = [
-    "index.json",
-    "round-1/report-A.json",
-    "round-1/report-B.json",
-    "round-1/report-C.json",
-    "round-1/report-D.json",
-    "round-1/summary.json",
-    "round-1/summary.md",
-    "round-1/repair-summary.json",
-    "round-1/diagnostics.json",
-  ];
-  for (const rel of allowed) {
-    NodeFS.writeFileSync(NodePath.join(reportDir, rel), "{}\n");
-  }
-  NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/agent.log"), "RAW");
-  NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/evil-dir/secret.txt"), "RAW");
-  NodeFS.writeFileSync(NodePath.join(reportDir, "unexpected-dir/file.txt"), "RAW");
-  NodeFS.writeFileSync(NodePath.join(reportDir, "extra.json"), "RAW");
-  NodeFS.symlinkSync(
-    NodePath.join(reportDir, "round-1/agent.log"),
-    NodePath.join(reportDir, "round-1/report-X.json"),
-  );
-  const result = runCli(["prune", "--dir", reportDir]);
-  NodeAssert.equal(result.status, 0, result.stderr);
-  NodeAssert.deepEqual(NodeFS.readdirSync(reportDir).sort(), ["index.json", "round-1"]);
-  NodeAssert.deepEqual(
-    NodeFS.readdirSync(NodePath.join(reportDir, "round-1")).sort(),
-    allowed
-      .filter((rel) => rel.startsWith("round-1/"))
-      .map((rel) => rel.slice("round-1/".length))
-      .sort(),
-  );
-  for (const rel of allowed) {
-    NodeAssert.equal(NodeFS.existsSync(NodePath.join(reportDir, rel)), true, rel);
-  }
-});
+NodeTest.test(
+  "prune removes unexpected files/symlinks and validates retained report content",
+  () => {
+    const scratch = makeTemp();
+    const reportDir = NodePath.join(scratch, "audit-report");
+    const stateFile = NodePath.join(scratch, "loop-state.json");
+    NodeFS.mkdirSync(NodePath.join(reportDir, "round-1"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(reportDir, "round-1", "evil-dir"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(reportDir, "unexpected-dir"), { recursive: true });
+    const realFinding = {
+      severity: "high",
+      status: "real",
+      summary: "A real issue was fixed",
+      evidence: "apps/example.ts:1",
+      fix: "Fix it",
+    };
+    const allowed = [
+      "index.json",
+      "round-1/report-A.json",
+      "round-1/report-B.json",
+      "round-1/report-C.json",
+      "round-1/report-D.json",
+      "round-1/summary.json",
+      "round-1/summary.md",
+      "round-1/repair-summary.json",
+      "round-1/diagnostics.json",
+    ];
+    for (const dimension of DIMENSIONS) {
+      writeJson(
+        NodePath.join(reportDir, `round-1/report-${dimension}.json`),
+        makeReport({
+          round: 1,
+          dimension,
+          sha: SHA_A,
+          status: "issues_found",
+          findings: [realFinding],
+        }),
+      );
+    }
+    writeJson(NodePath.join(reportDir, "index.json"), {});
+    writeJson(NodePath.join(reportDir, "round-1/summary.json"), {
+      round: 1,
+      candidate_sha: SHA_A,
+      issues_found: true,
+    });
+    NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/summary.md"), "# Safe summary\n");
+    writeJson(NodePath.join(reportDir, "round-1/repair-summary.json"), {
+      round: 1,
+      audited_sha: SHA_A,
+      head_sha: SHA_B,
+      commit: SHA_B,
+      changed_file_count: 1,
+      fixed_findings: [],
+    });
+    writeJson(NodePath.join(reportDir, "round-1/diagnostics.json"), {
+      round: 1,
+      candidate_sha: SHA_A,
+      generated_at: "2027-01-01T00:00:00Z",
+      all_succeeded: true,
+      dimensions: DIMENSIONS.map((dimension) => ({ dimension })),
+    });
+    writeJson(stateFile, {
+      target: 5,
+      max: 10,
+      rounds_completed: 1,
+      clean_round: null,
+      clean_sha: null,
+      last_audited_sha: SHA_A,
+      last_head_sha: SHA_B,
+      last_round_clean: false,
+      passed: false,
+      stopped: false,
+      history: [
+        {
+          round: 1,
+          audited_sha: SHA_A,
+          head_sha: SHA_B,
+          issues_found: true,
+          committed_sha: SHA_B,
+          clean_sha: null,
+        },
+      ],
+    });
+    NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/agent.log"), "RAW");
+    NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/evil-dir/secret.txt"), "RAW");
+    NodeFS.writeFileSync(NodePath.join(reportDir, "unexpected-dir/file.txt"), "RAW");
+    NodeFS.writeFileSync(NodePath.join(reportDir, "extra.json"), "RAW");
+    NodeFS.symlinkSync(
+      NodePath.join(reportDir, "round-1/agent.log"),
+      NodePath.join(reportDir, "round-1/report-X.json"),
+    );
+    const result = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.equal(result.status, 0, result.stderr);
+    NodeAssert.deepEqual(NodeFS.readdirSync(reportDir).sort(), ["index.json", "round-1"]);
+    NodeAssert.deepEqual(
+      NodeFS.readdirSync(NodePath.join(reportDir, "round-1")).sort(),
+      allowed
+        .filter((rel) => rel.startsWith("round-1/"))
+        .map((rel) => rel.slice("round-1/".length))
+        .sort(),
+    );
+    for (const rel of allowed) {
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(reportDir, rel)), true, rel);
+    }
+
+    // A forged allowlisted report with credential material fails closed.
+    writeJson(
+      NodePath.join(reportDir, "round-1/report-A.json"),
+      makeReport({
+        round: 1,
+        dimension: "A",
+        sha: SHA_A,
+        summary: "leaked ghp_0123456789abcdefghijklmnopqrstuvwxyz",
+      }),
+    );
+    const forged = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.notEqual(forged.status, 0);
+    NodeAssert.match(forged.stderr, /credential material/);
+
+    // An unrecorded future round report is removed rather than uploaded.
+    writeJson(
+      NodePath.join(reportDir, "round-2/report-A.json"),
+      makeReport({ round: 2, dimension: "A", sha: SHA_A }),
+    );
+    const removedUnrecorded = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.notEqual(removedUnrecorded.status, 0); // round-1 report-A still forged
+    NodeFS.rmSync(NodePath.join(reportDir, "round-1/report-A.json"));
+    const pruned2 = runCli(["prune", "--dir", reportDir, "--state", stateFile]);
+    NodeAssert.equal(pruned2.status, 0, pruned2.stderr);
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(reportDir, "round-2/report-A.json")), false);
+  },
+);
+
+NodeTest.test(
+  "scan-telemetry ignores pinned @cursor/sdk posthog allowlist but catches real T3 telemetry",
+  () => {
+    const scratch = makeTemp();
+    const root = NodePath.join(scratch, "archive");
+    const vendor = NodePath.join(root, "node_modules/@cursor/sdk/dist/cjs");
+    NodeFS.mkdirSync(vendor, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(vendor, "858.js"), 'const allow = ["posthog.com"];\n');
+    NodeAssert.deepEqual(scanTelemetry(root), []);
+
+    const own = NodePath.join(root, "resources/app");
+    NodeFS.mkdirSync(own, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(own, "index.js"), 'fetch("https://posthog.com/x");\n');
+    const ownMatches = scanTelemetry(root);
+    NodeAssert.ok(ownMatches.some((m) => m.path === "resources/app/index.js"));
+    const ownCli = runCli(["scan-telemetry.mjs", "--root", root]);
+    NodeAssert.notEqual(ownCli.status, 0);
+
+    NodeFS.rmSync(own, { recursive: true, force: true });
+    NodeFS.writeFileSync(
+      NodePath.join(vendor, "t3.js"),
+      'const host = "https://ingest.t3.codes/v1";\n',
+    );
+    const depMatches = scanTelemetry(root);
+    NodeAssert.ok(depMatches.some((m) => m.path === "node_modules/@cursor/sdk/dist/cjs/t3.js"));
+  },
+);
 
 NodeTest.test(
   "CLI loop records sanitized reports, repair summaries and enforces the final SHA gate",

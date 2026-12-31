@@ -1,10 +1,16 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
-import { MAX_AUDIT_ROUNDS, MIN_AUDIT_ROUNDS, validateWorkflowText } from "./verify-workflow.mjs";
+import {
+  MAX_AUDIT_ROUNDS,
+  MIN_AUDIT_ROUNDS,
+  validatePromptDocs,
+  validateWorkflowText,
+} from "./verify-workflow.mjs";
 
 const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const workflowPath =
@@ -59,8 +65,8 @@ NodeTest.test(
   "any round finding issues or failing verification is gated and cannot bypass later rounds",
   () => {
     const repairWithoutIssuesGate = mutate(
-      "if: steps.audit_loop_init.outputs.continue == 'true' && steps.r1_validate.outputs.issues_found == 'true'\n        shell: bash\n        timeout-minutes: 30",
-      "if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 30",
+      "if: steps.audit_loop_init.outputs.continue == 'true' && steps.r1_validate.outputs.issues_found == 'true'\n        shell: bash\n        timeout-minutes: 130",
+      "if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 130",
     );
     expectError(repairWithoutIssuesGate, "r1_repair must be gated on the audit loop condition");
 
@@ -165,20 +171,20 @@ NodeTest.test(
     );
 
     const secretInRoundVerify = mutate(
-      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 30\n        env:",
-      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 30\n        env:\n          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 60\n        env:",
+      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 60\n        env:\n          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
     );
     expectError(secretInRoundVerify, "r1_verify must not receive agent secrets");
 
     const secretInPublish = mutate(
-      "    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    permissions:\n      actions: read\n      contents: write\n      issues: write\n    steps:\n      - name: Enforce final audit gate before release",
-      "    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    permissions:\n      actions: read\n      contents: write\n      issues: write\n    steps:\n      - name: Enforce final audit gate before release\n        env:\n          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+      "  publish:\n    name: Publish trulyopen release",
+      "  publish:\n    name: Publish trulyopen release\n    env:\n      TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
     );
     expectError(secretInPublish, "publish must not receive the agent secret");
 
     const auditWithoutEnvIsolation = mutate(
-      "          ( timeout --kill-after=30 1800 env -i \\",
-      "          ( timeout --kill-after=30 720 \\",
+      "          ( timeout --kill-after=30 5400 env -i \\",
+      "          ( timeout --kill-after=30 5400 \\",
     );
     expectError(auditWithoutEnvIsolation, "r1_audit must use env -i and a fresh HOME/config");
 
@@ -218,7 +224,7 @@ NodeTest.test(
     );
     expectError(
       unguardedConfigPaths,
-      "r1_commit must protect project OpenCode/instructions config paths",
+      "r1_commit must protect project OpenCode/instructions and pnpm config paths",
     );
 
     const phaseBypass = mutate(
@@ -233,16 +239,16 @@ NodeTest.test(
   "audit timeout, baseline env and failure diagnostics diagnostics cannot regress",
   () => {
     const loweredSubagentTimeout = baseWorkflow.replaceAll(
+      "timeout --kill-after=30 5400 env -i",
       "timeout --kill-after=30 1800 env -i",
-      "timeout --kill-after=30 720 env -i",
     );
-    expectError(loweredSubagentTimeout, "r1_audit must timeout each subagent at 1800 seconds");
+    expectError(loweredSubagentTimeout, "r1_audit must timeout each subagent at 5400 seconds");
 
     const loweredAuditStepTimeout = mutate(
-      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 45",
+      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 100",
       "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 25",
     );
-    expectError(loweredAuditStepTimeout, "r1_audit step timeout must be 45 minutes");
+    expectError(loweredAuditStepTimeout, "r1_audit step timeout must be 100 minutes");
 
     const missingShell = baseWorkflow.replaceAll(
       "SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR=",
@@ -404,4 +410,175 @@ NodeTest.test(
 NodeTest.test("hidden index flag guard unquotes git ls-files output", () => {
   const unquotedRemoved = baseWorkflow.replaceAll('sub(/^"/, "", path); ', "");
   expectError(unquotedRemoved, "hidden index flag checks must unquote git ls-files paths");
+});
+
+NodeTest.test(
+  "publish scanner, protected pnpm config and verify_candidate isolation are locked",
+  () => {
+    const missingScanner = baseWorkflow.replaceAll(
+      'node "$AUTOMATION_DIR/scan-telemetry.mjs" --root "$scan_dir"',
+      'grep -ralE "posthog\\.com" "$scan_dir"',
+    );
+    expectError(missingScanner, "publish must run the precise scan-telemetry.mjs scanner");
+
+    const missingPnpmConfig = baseWorkflow.replaceAll(
+      "|\\.pnpmfile\\.cjs$|pnpmfile\\.cjs$|\\.npmrc$",
+      "",
+    );
+    expectError(
+      missingPnpmConfig,
+      "r1_commit must protect project OpenCode/instructions and pnpm config paths",
+    );
+
+    const missingTrustedPath = mutate(
+      "      - name: Verify clean checkout\n        shell: bash\n        env:\n          PATH: ${{ steps.toolchain.outputs.path }}:${{ github.workspace }}/node_modules/.bin",
+      "      - name: Verify clean checkout\n        shell: bash\n        env:",
+    );
+    expectError(missingTrustedPath, "verify_candidate clean verification must use trusted PATH");
+
+    const verifyCandidateStart = baseWorkflow.indexOf("  verify_candidate:\n");
+    const missingToolchainStep =
+      baseWorkflow.slice(0, verifyCandidateStart) +
+      baseWorkflow
+        .slice(verifyCandidateStart)
+        .replace(
+          "      - id: toolchain\n        name: Capture trusted tool paths",
+          "      - id: broken_toolchain\n        name: Capture trusted tool paths",
+        );
+    expectError(
+      missingToolchainStep,
+      "verify_candidate must capture a trusted toolchain before installing dependencies",
+    );
+
+    const missingPruneState = mutate(
+      'node "$AUTOMATION_DIR/audit-gate.mjs" prune --dir "$AUTOMATION_DIR/audit-report" --state "$AUTOMATION_DIR/loop-state.json"',
+      'node "$AUTOMATION_DIR/audit-gate.mjs" prune --dir "$AUTOMATION_DIR/audit-report"',
+    );
+    expectError(
+      missingPruneState,
+      "prune_reports must remove non-allowlisted files via audit-gate prune with state",
+    );
+
+    const untrustedIssueFilter = baseWorkflow.replaceAll(
+      "--json number,author,body",
+      "--json number",
+    );
+    expectError(
+      untrustedIssueFilter,
+      "resolve failure-issue skip check must inspect author and body",
+    );
+
+    const loweredRepairTimeout = baseWorkflow.replaceAll(
+      "timeout --kill-after=30 7200 env -i",
+      "timeout --kill-after=30 1200 env -i",
+    );
+    expectError(loweredRepairTimeout, "r1_repair must use env -i with a 7200-second timeout");
+
+    const loweredVerifyTimeout = mutate(
+      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 60",
+      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 30",
+    );
+    expectError(loweredVerifyTimeout, "r1_verify timeout must be 60 minutes");
+  },
+);
+
+NodeTest.test("thickened prompt documents and all 15 repair prompts are locked", () => {
+  const auditText = NodeFS.readFileSync(NodePath.join(here, "AUDIT.md"), "utf8");
+  const deText = NodeFS.readFileSync(NodePath.join(here, "DE-TELEMETRY.md"), "utf8");
+  NodeAssert.deepEqual(validatePromptDocs({ auditText, deText }), []);
+  expectError(
+    baseWorkflow.replaceAll(
+      "Prioritize blocker and high findings first",
+      "Handle findings eventually",
+    ),
+    "r1_repair prompt must include required phrase: Prioritize blocker and high findings first",
+  );
+  expectError(
+    baseWorkflow.replaceAll(
+      "You are an independent auditor in release audit round",
+      "Review round",
+    ),
+    "r1_audit prompt header must include required phrase: You are an independent auditor in release audit round",
+  );
+  const badAudit = auditText.replace("False-positive exclusions", "Notes");
+  NodeAssert.ok(
+    validatePromptDocs({ auditText: badAudit, deText }).some((e) =>
+      e.includes("False-positive exclusions"),
+    ),
+  );
+  const badDe = deText.replace("Anti-cheating and security rules", "Security");
+  NodeAssert.ok(
+    validatePromptDocs({ auditText, deText: badDe }).some((e) => e.includes("Anti-cheating")),
+  );
+});
+
+NodeTest.test(
+  "audit report reset ordering and trusted failure-issue filtering are enforced",
+  () => {
+    const reversedReset = baseWorkflow.replaceAll(
+      '          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          check_automation\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
+      '          check_automation\n          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
+    );
+    expectError(
+      reversedReset,
+      "r1_audit must clear the report directory before check_automation/diagnostics",
+    );
+
+    const marker = "<!-- trulyopen-release-failure:Wjq1024/t3code:v0.1.18 -->";
+    const runPrefix = "Workflow run: https://github.com/Wjq1024/t3code/actions/runs/";
+    const match =
+      /failure_issue="\$\(jq -r --arg bot "github-actions\[bot\]" --arg owner "\$\{repo_owner\}" --arg marker "\$\{failure_marker\}" --arg run_prefix "\$\{run_prefix\}" '([^']+)'/.exec(
+        baseWorkflow,
+      );
+    NodeAssert.ok(match, "could not locate failure-issue jq filter");
+    const filter = match[1];
+    const runFilter = (issues) => {
+      const result = NodeChildProcess.spawnSync(
+        "jq",
+        [
+          "-r",
+          "--arg",
+          "bot",
+          "github-actions[bot]",
+          "--arg",
+          "owner",
+          "Wjq1024",
+          "--arg",
+          "marker",
+          marker,
+          "--arg",
+          "run_prefix",
+          runPrefix,
+          filter,
+        ],
+        { encoding: "utf8", input: JSON.stringify(issues) },
+      );
+      NodeAssert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const spoof = {
+      number: 99,
+      author: { login: "attacker" },
+      body: `trulyopen release failed: v0.1.18\nWorkflow run: https://github.com/Wjq1024/t3code/actions/runs/1\n${marker}`,
+    };
+    const trusted = {
+      number: 1,
+      author: { login: "github-actions[bot]" },
+      body: `trulyopen release failed: v0.1.18\nWorkflow run: https://github.com/Wjq1024/t3code/actions/runs/2\n${marker}`,
+    };
+    NodeAssert.equal(runFilter([spoof]), "", "public issue must not suppress scheduled runs");
+    NodeAssert.equal(runFilter([spoof, trusted]), "1");
+  },
+);
+
+NodeTest.test("verify_candidate setup env and published prompt/scan files are locked", () => {
+  const missingSetupEnv = mutate(
+    '      - name: Setup dependencies\n        uses: ./.github/actions/setup-ci-deps\n        env:\n          BASH_ENV: ""\n          NODE_OPTIONS: ""\n          LD_PRELOAD: ""',
+    "      - name: Setup dependencies\n        uses: ./.github/actions/setup-ci-deps",
+  );
+  expectError(
+    missingSetupEnv,
+    "verify_candidate Setup dependencies must clear BASH_ENV/NODE_OPTIONS/LD_PRELOAD",
+  );
+  NodeAssert.ok(NodeFS.existsSync(NodePath.join(here, "scan-telemetry.mjs")));
 });

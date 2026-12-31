@@ -45,13 +45,17 @@ release pipeline:
    push the verified commit from a clean repository with no hooks and an askpass credential
    helper. Builds then produce Windows (x64/arm64), macOS (arm64/x64) and Linux (x64/arm64)
    desktop artifacts plus CLI archives via `.github/workflows/release-desktop.yml`.
-6. `publish` re-checks the final audit gate, validates the exact expected asset set, scans
-   extracted CLI archives for forbidden telemetry strings, verifies `SHA256SUMS` and uploaded asset
-   size/digest/state, explicitly creates/retargets the `vX.Y.Z` tag at the verified source before
-   creating the draft (drafts do not create git tags), stages `force` replacements under a
-   temporary draft tag before deleting the old release, and verifies the final tag/release.
-   Reusing the upstream tag keeps built-in CLI, server and SSH update/download URLs
-   (`/releases/download/vX.Y.Z/...`) resolving to this fork's telemetry-free archives.
+6. `publish` stages the same integrity-checked automation files, re-checks the final audit gate,
+   validates the exact expected asset set, scans extracted CLI archives with the precise
+   `scan-telemetry.mjs` scanner (candidate-owned outputs are checked for all patterns including
+   PostHog; third-party `node_modules` files are checked for T3-specific endpoints/identifiers but
+   not generic PostHog literals such as the pinned `@cursor/sdk` domain allowlist), verifies
+   `SHA256SUMS` and uploaded asset size/digest/state, explicitly creates/retargets the `vX.Y.Z`
+   tag at the verified source before creating the draft (drafts do not create git tags), stages
+   `force` replacements under a temporary draft tag before deleting the old release, and verifies
+   the final tag/release. Reusing the upstream tag keeps built-in CLI, server and SSH
+   update/download URLs (`/releases/download/vX.Y.Z/...`) resolving to this fork's telemetry-free
+   archives.
 
 ## Required repository configuration
 
@@ -100,9 +104,11 @@ jobs fetch source and release assets without credentials.
 If the initial agent, any audit round, report validation, repair, per-round verification, the
 final SHA gate, clean verification or any build fails, `notify_failure` opens (or comments on) an
 issue titled `trulyopen release failed: vX.Y.Z` (or `resolve` if resolution fails). Nothing is
-built or published on failure; scheduled runs skip that tag while the issue is open to avoid
-repeated agent/API spend. Fix the problem, close the issue, and dispatch manually (`force: true`
-if a published release already exists). A leftover draft release from a partial publish is
+built or published on failure; scheduled runs skip that tag only when an open issue is authored
+by `github-actions[bot]` (or the repository owner) and carries the workflow run marker/body used
+by `notify_failure`, preventing public title spoofing from suppressing automatic releases. Fix
+the problem, close the issue, and dispatch manually (`force: true` if a published release already
+exists). A leftover draft release from a partial publish is
 deleted by `notify_failure` and replaced automatically on the next attempt; a `force`
 replacement uploads and verifies its staged draft before deleting the old published release. A successful publish closes
 the matching issue. The sanitized `trulyopen-audit-report` artifact is uploaded even for failed
@@ -141,25 +147,36 @@ exposing secrets or raw logs.
   and agent raw logs/report inputs are never uploaded as artifacts (only sanitized round reports
   are uploaded). Agent processes run under `env -i` with fresh per-invocation HOME/config
   directories so sessions are independent and do not inherit GitHub output/environment files.
-  Automation files plus the generated provider config are integrity-hashed after configure and
-  checked before/after agent and verification steps. Verification steps unset
-  `GITHUB_ENV`/`GITHUB_PATH`/`GITHUB_OUTPUT`/`GITHUB_STEP_SUMMARY` before running candidate code,
-  later gate steps use a trusted PATH and clear `BASH_ENV`/`NODE_OPTIONS`/`LD_PRELOAD`. Each round
-  and the initial candidate guard enforce the protected-path allowlist with null-safe
-  `--no-renames` diffing, strict ancestry/linearity/commit-count checks for skip_agent/reuse refs,
-  and hidden-index-flag checks including uppercase `S` skip-worktree (allowing only known
-  sparse-excluded config paths); commit hooks are disabled and history changes are rejected.
-  Repair summaries record a file count and fixed-finding summaries rather than untrusted file
-  names. The fresh `verify_candidate` job
-  and clean `push_source` job run no untrusted agent code; push credentials use an askpass helper
-  and never appear in URLs/argv/logs. Build jobs receive no signing secrets
-  (`release-desktop.yml` is called without `secrets:`). Audit subagents run under `env -i` with
-  baseline `SHELL=/bin/bash`, `USER`, `LOGNAME`, `TERM`, `TMPDIR` and `LANG`, their fresh HOME/config
-  directories, and only the controlled model API key—never `GITHUB_*`, `OPENCODE_CONFIG*` or
-  GitHub tokens. Timeouts: 1800 s (30 min) per audit subagent, 45 min per audit step, 20 min per
-  round repair command (30 min step), 30 min per round verification, and the 360-minute (6 h)
-  GitHub-hosted prepare job hard cap; at most 15 rounds total (5-10 target plus extra rounds) and
-  one repair pass per round bound model cost. Risk: in the absolute worst case five rounds each
-  approaching 30 min of audit plus 30 min of verification (and possible repairs) can approach or
-  exceed the 6 h job cap; GitHub terminates the job fail-closed, no gate is skipped, and the run
-  must be dispatched again after addressing the cause.
+  Automation files (including `scan-telemetry.mjs`) plus the generated provider config are
+  integrity-hashed after configure and checked before/after agent and verification steps.
+  Verification steps unset `GITHUB_ENV`/`GITHUB_PATH`/`GITHUB_OUTPUT`/`GITHUB_STEP_SUMMARY`
+  before running candidate code; `verify_candidate` captures a trusted toolchain before installing
+  dependencies, clears `BASH_ENV`/`NODE_OPTIONS`/`LD_PRELOAD` for install and clean verification,
+  and uses the captured PATH for the final no-secret verification. Each round and the initial
+  candidate guard enforce the protected-path allowlist with null-safe `--no-renames` diffing,
+  strict ancestry/linearity/commit-count checks for skip_agent/reuse refs, and hidden-index-flag
+  checks including uppercase `S` skip-worktree (allowing only known sparse-excluded config
+  paths). Protected paths include `.pnpmfile.cjs`, `pnpmfile.cjs` and `.npmrc` in addition to
+  `.github/**`, `.env.example`, root package/lock/workspace files, config/instruction files and
+  non-allowlisted scripts. Commit hooks are disabled and history changes are rejected. Repair
+  summaries record a file count and fixed-finding summaries rather than untrusted file names.
+  Before upload, `audit-gate.mjs prune` removes non-allowlisted files/symlinks and re-validates
+  retained JSON/text content (schema, recorded SHA/round, credential and environment-dump
+  checks), failing closed on any inconsistency; report directories are cleared before integrity
+  checks. The fresh `verify_candidate` job and clean `push_source` job run no untrusted agent
+  code; push credentials use an askpass helper and never appear in URLs/argv/logs. Build jobs
+  receive no signing secrets (`release-desktop.yml` is called without `secrets:`). Audit
+  subagents run under `env -i` with baseline `SHELL=/bin/bash`, `USER`, `LOGNAME`, `TERM`,
+  `TMPDIR` and `LANG`, their fresh HOME/config directories, and only the controlled model API
+  key—never `GITHUB_*`, `OPENCODE_CONFIG*` or GitHub tokens. Prompt documents (`AUDIT.md`,
+  `DE-TELEMETRY.md`) and every inline initial/repair prompt are intentionally detailed and locked
+  by static tests. Timeouts: 5400 s (90 min) per audit subagent inside a 100-minute audit step;
+  7200 s (120 min) per repair subagent inside a 130-minute repair step; initial agent/repair also
+  7200 s/130 min; 60 min per round verification and for final clean verification; 15 min per
+  round commit; 10 min for validate/finalize/final-gate/prune; `prepare` remains at GitHub's
+  hard 360-minute (6 h) job cap. The loop stays in the single `prepare` job (no job split) so
+  state, reports, candidate bundle and secret isolation remain in one runner; observed clean
+  audits take roughly 7–17 minutes each, so five rounds normally fit the 6-hour cap. Any step or
+  the whole job exceeding its cap fails closed and blocks push/build/publish—no gate is skipped
+  and the run must be dispatched again after addressing the cause. At most 15 rounds total
+  (5-10 target plus extra rounds) and one repair pass per round bound execution.

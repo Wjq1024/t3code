@@ -838,6 +838,149 @@ const commandRecordRound = (args) => {
   if (result.error) throw new Error(result.error);
 };
 
+const RAW_ENV_DUMP_RE =
+  /(?:^|\n)(?:PATH|HOME|PWD|USER|SHELL|NODE_OPTIONS|BASH_ENV|LD_PRELOAD|RUNNER_[A-Z_]+|GITHUB_[A-Z_]+|TRULYOPEN_[A-Z_]+|GH_TOKEN|GITHUB_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY)=/m;
+
+const assertSafeOutputValue = (value, label) => {
+  if (typeof value === "string") {
+    const credential = findCredentialMaterial(value, "");
+    if (credential) throw new Error(`${label} contains credential material (${credential})`);
+    if (RAW_ENV_DUMP_RE.test(value)) throw new Error(`${label} contains an environment assignment`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => assertSafeOutputValue(entry, `${label}[${index}]`));
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, entry] of Object.entries(value)) {
+      assertSafeOutputValue(entry, `${label}.${key}`);
+    }
+  }
+};
+
+const readPrunedJson = (full, label) => {
+  const stat = NodeFS.lstatSync(full);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_REPORT_BYTES) {
+    throw new Error(`${label} is not a regular report file under ${MAX_REPORT_BYTES} bytes`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(NodeFS.readFileSync(full, "utf8"));
+  } catch {
+    throw new Error(`${label} is not valid JSON`);
+  }
+  assertSafeOutputValue(parsed, label);
+  return parsed;
+};
+
+const validatePrunedReportFile = (rel, full, state) => {
+  const history = new Map(
+    (Array.isArray(state?.history) ? state.history : []).map((entry) => [entry.round, entry]),
+  );
+  if (rel === "index.json") {
+    const parsed = readPrunedJson(full, rel);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("index.json must be a JSON object");
+    }
+    return "keep";
+  }
+  const roundMatch = /^round-(\d+)\/(.+)$/.exec(rel);
+  if (!roundMatch) throw new Error(`unexpected report path ${rel}`);
+  const round = Number(roundMatch[1]);
+  const name = roundMatch[2];
+  const entry = history.get(round);
+  if (name === "diagnostics.json") {
+    const parsed = readPrunedJson(full, rel);
+    if (parsed.round !== round || !SHA_RE.test(parsed.candidate_sha)) {
+      throw new Error(`${rel} has invalid round/candidate_sha`);
+    }
+    if (!Array.isArray(parsed.dimensions) || parsed.dimensions.length !== DIMENSIONS.length) {
+      throw new Error(`${rel} has invalid dimensions`);
+    }
+    if (state && entry && parsed.candidate_sha !== entry.audited_sha) {
+      throw new Error(`${rel} candidate_sha does not match recorded round`);
+    }
+    return "keep";
+  }
+  if (state && !entry) return "remove";
+  if (/^report-[A-D]\.json$/.test(name)) {
+    const dimension = name.slice("report-".length, "report-".length + 1);
+    const parsed = readPrunedJson(full, rel);
+    if (typeof parsed.candidate_sha !== "string" || !SHA_RE.test(parsed.candidate_sha)) {
+      throw new Error(`${rel} has invalid candidate_sha`);
+    }
+    const checked = validateReport(parsed, {
+      sha: parsed.candidate_sha,
+      round,
+      dimension,
+    });
+    if (checked.errors.length > 0) throw new Error(`${rel} invalid: ${checked.errors.join("; ")}`);
+    if (entry) {
+      if (parsed.candidate_sha !== entry.audited_sha) {
+        throw new Error(`${rel} candidate_sha does not match recorded round`);
+      }
+      if (checked.issuesFound !== entry.issues_found) {
+        throw new Error(`${rel} finding status disagrees with recorded round`);
+      }
+    }
+    return "keep";
+  }
+  if (name === "summary.json") {
+    const parsed = readPrunedJson(full, rel);
+    if (
+      parsed.round !== round ||
+      typeof parsed.candidate_sha !== "string" ||
+      !SHA_RE.test(parsed.candidate_sha) ||
+      typeof parsed.issues_found !== "boolean"
+    ) {
+      throw new Error(`${rel} has invalid summary fields`);
+    }
+    if (entry) {
+      if (parsed.candidate_sha !== entry.audited_sha) {
+        throw new Error(`${rel} candidate_sha does not match recorded round`);
+      }
+      if (parsed.issues_found !== entry.issues_found) {
+        throw new Error(`${rel} issues_found disagrees with recorded round`);
+      }
+    }
+    return "keep";
+  }
+  if (name === "repair-summary.json") {
+    const parsed = readPrunedJson(full, rel);
+    if (
+      parsed.round !== round ||
+      typeof parsed.audited_sha !== "string" ||
+      !SHA_RE.test(parsed.audited_sha) ||
+      typeof parsed.head_sha !== "string" ||
+      !SHA_RE.test(parsed.head_sha)
+    ) {
+      throw new Error(`${rel} has invalid repair summary fields`);
+    }
+    if (entry) {
+      if (
+        entry.issues_found !== true ||
+        parsed.audited_sha !== entry.audited_sha ||
+        parsed.head_sha !== entry.head_sha
+      ) {
+        throw new Error(`${rel} disagrees with recorded round`);
+      }
+    }
+    return "keep";
+  }
+  if (name === "summary.md") {
+    const stat = NodeFS.lstatSync(full);
+    if (!stat.isFile() || stat.size > MAX_REPORT_BYTES) {
+      throw new Error(`${rel} is not a regular report file under ${MAX_REPORT_BYTES} bytes`);
+    }
+    const text = NodeFS.readFileSync(full, "utf8");
+    assertSafeOutputValue(text, rel);
+    if (text.trim().length === 0) throw new Error(`${rel} is empty`);
+    return "keep";
+  }
+  throw new Error(`unexpected report file ${rel}`);
+};
+
 const commandPrune = (args) => {
   const dir = requiredArg(args, "dir");
   if (!NodeFS.existsSync(dir)) throw new Error("audit report directory is missing");
@@ -845,6 +988,7 @@ const commandPrune = (args) => {
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
     throw new Error("audit report directory must be a real directory");
   }
+  const state = args.state && NodeFS.existsSync(args.state) ? readState(args.state) : null;
   const removed = [];
   const removePath = (full) => {
     NodeFS.rmSync(full, { recursive: true, force: true });
@@ -870,13 +1014,16 @@ const commandPrune = (args) => {
       }
       if (!stat.isFile() || !REPORT_FILE_PATTERN.test(rel)) {
         removePath(full);
+        continue;
+      }
+      if (validatePrunedReportFile(rel, full, state) === "remove") {
+        removePath(full);
       }
     }
   };
   prune(dir, "");
   return removed.length;
 };
-
 const commandDiagnostics = (args) => {
   const dir = requiredArg(args, "dir");
   const out = requiredArg(args, "out");
