@@ -611,7 +611,8 @@ jobs:
             fi
             # Older release refs lack deferred notarization and still wait here.
             cli_help="$(node scripts/build-cli-archive.ts --help)"
-            if [[ "$cli_help" == *--notary-submission-file* ]]; then
+            # Unsigned trulyopen builds skip notarization, so only defer when Apple credentials exist.
+            if [[ "$cli_help" == *--notary-submission-file* && -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
               extra_args=(--notary-submission-file "$RUNNER_TEMP/t3-cli-notary-submission")
               echo "deferred_notarization=true" >> "$GITHUB_OUTPUT"
             fi
