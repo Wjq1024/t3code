@@ -19,7 +19,10 @@ node "$verify_script" --root .
 node scripts/i18n-check.ts apps/web
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
-./node_modules/.bin/vp test run \
+PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   scripts/lib/public-config.test.ts \
+  scripts/build-desktop-artifact.test.ts \
   apps/web/src/lib/backgroundActivityReporter.test.ts \
-  packages/shared/src/cliRelease.test.ts
+  packages/shared/src/cliRelease.test.ts \
+  apps/server/src/cli/update.test.ts \
+  apps/desktop/src/updates/DesktopUpdates.test.ts

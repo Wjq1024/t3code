@@ -132,9 +132,16 @@ Reference approach that satisfies the gates:
 
 ### 4. Auto-updates are hard-disabled
 
-- `apps/desktop/src/app/DesktopConfig.ts`: set
-  `disableAutoUpdate: Config.succeed(true)` (keep `mockUpdates` behavior and keep
-  `disabledByEnv: config.disableAutoUpdate` wired in `DesktopUpdates.ts`). Packaged fork builds
+- `apps/desktop/src/app/DesktopConfig.ts`: hard-disable auto-updates in production while keeping
+  the local mock-update test harness working:
+  ```ts
+  disableAutoUpdate: Config.all({
+    explicit: optionalBoolean("T3CODE_DISABLE_AUTO_UPDATE"),
+    mockUpdates: optionalBoolean("T3CODE_DESKTOP_MOCK_UPDATES"),
+  }).pipe(Config.map(({ explicit, mockUpdates }) => explicit || !mockUpdates)),
+  ```
+  or `disableAutoUpdate: Config.succeed(true)` if the desktop update tests still pass. Keep
+  `disabledByEnv: config.disableAutoUpdate` wired in `DesktopUpdates.ts`. Packaged fork builds
   are unsigned and must never poll or apply an updater feed. Do not change any other config
   field.
 - `scripts/build-desktop-artifact.ts`: never configure an electron-updater/GitHub publish feed
@@ -160,7 +167,10 @@ releases, never upstream `pingdotgg/t3code`:
 
 The workflow publishes fork releases under the same `vX.Y.Z` tag as upstream, so version-based
 archive URLs (`/releases/download/vX.Y.Z/t3-X.Y.Z-<platform>.tar.gz` plus `SHA256SUMS`) resolve
-to the fork's own telemetry-free CLI archives.
+to the fork's own telemetry-free CLI archives. Update upstream tests that assert the old
+`pingdotgg/t3code` repository, publish feed or mock-update behavior (for example
+`apps/server/src/cli/update.test.ts`, `scripts/build-desktop-artifact.test.ts` and
+`apps/desktop/src/updates/DesktopUpdates.test.ts`) to expect the fork behavior.
 
 ### 6. Keep these working (do not remove)
 
@@ -210,7 +220,7 @@ node "$TRULYOPEN_VERIFY_SCRIPT" --root .
 node scripts/i18n-check.ts apps/web
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
-./node_modules/.bin/vp test run scripts/lib/public-config.test.ts apps/web/src/lib/backgroundActivityReporter.test.ts packages/shared/src/cliRelease.test.ts
+PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run scripts/lib/public-config.test.ts scripts/build-desktop-artifact.test.ts apps/web/src/lib/backgroundActivityReporter.test.ts packages/shared/src/cliRelease.test.ts apps/server/src/cli/update.test.ts apps/desktop/src/updates/DesktopUpdates.test.ts
 ```
 
 If a check reports formatting, run `./node_modules/.bin/vp fmt <files-it-listed>` and re-run.

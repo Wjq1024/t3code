@@ -341,12 +341,19 @@ expectAbsent(
 );
 pass("client connection URLs and browser storage carry no analytics identity");
 
-expectPresent(
-  "apps/desktop/src/app/DesktopConfig.ts",
-  /disableAutoUpdate:\s*Config\.succeed\(\s*true\s*\)/,
-  "desktop-auto-update",
-  "disableAutoUpdate: Config.succeed(true)",
-);
+const desktopConfigPath = "apps/desktop/src/app/DesktopConfig.ts";
+const desktopConfigText = NodeFS.existsSync(abs(desktopConfigPath)) ? read(desktopConfigPath) : "";
+const disableAutoUpdateRequired =
+  /disableAutoUpdate:\s*Config\.succeed\(\s*true\s*\)/.test(desktopConfigText) ||
+  /disableAutoUpdate:\s*Config\.all\(\{[\s\S]{0,400}?optionalBoolean\("T3CODE_DISABLE_AUTO_UPDATE"\)[\s\S]{0,400}?optionalBoolean\("T3CODE_DESKTOP_MOCK_UPDATES"\)[\s\S]{0,400}?=>\s*explicit\s*\|\|\s*!mockUpdates/.test(
+    desktopConfigText,
+  );
+if (!disableAutoUpdateRequired) {
+  fail(
+    "desktop-auto-update",
+    `${desktopConfigPath} must disable auto-updates in production (Config.succeed(true) or the guarded mock-update exception)`,
+  );
+}
 expectPresent(
   "apps/desktop/src/updates/DesktopUpdates.ts",
   /disabledByEnv:\s*config\.disableAutoUpdate/,
