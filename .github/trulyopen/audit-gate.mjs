@@ -26,6 +26,16 @@ const SEVERITIES = new Set(["blocker", "high", "medium", "low", "info"]);
 const FINDING_STATUSES = new Set(["real", "fixed", "retained"]);
 const REPORT_STATUSES = new Set(["clean", "issues_found"]);
 const SHA_RE = /^[0-9a-f]{40}$/;
+const REPORT_FILE_PATTERN =
+  /^(?:index\.json|round-\d+\/(?:report-[A-D]\.json|summary\.json|summary\.md|repair-summary\.json|diagnostics\.json))$/;
+const CREDENTIAL_PATTERNS = [
+  ["GitHub token", /gh[pousr]_[A-Za-z0-9]{20,}/],
+  ["GitHub fine-grained token", /github_pat_[A-Za-z0-9_]{20,}/],
+  ["API key", /sk-[A-Za-z0-9_-]{20,}/],
+  ["AWS access key", /AKIA[0-9A-Z]{16}/],
+  ["Bearer credential", /Bearer\s+[A-Za-z0-9._~+/=-]{10,}/i],
+  ["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+];
 
 const parseArgs = (argv) => {
   const out = {};
@@ -78,6 +88,39 @@ const readDiagnosticFile = (file) => {
   }
   return parsed;
 };
+const scrubEnvAssignments = (value) =>
+  String(value)
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (/^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/.test(trimmed)) return "[REDACTED_ENV]";
+      return line.replace(/\b[A-Z][A-Z0-9_]{2,}\s*=\s*[^\s"'`;,]+/g, "[REDACTED_ENV]");
+    })
+    .join("\n");
+
+const findCredentialMaterial = (value, secret) => {
+  if (typeof value === "string") {
+    if (secret && secret.length >= 8 && value.includes(secret)) return "protected API key";
+    for (const [label, pattern] of CREDENTIAL_PATTERNS) {
+      if (pattern.test(value)) return label;
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = findCredentialMaterial(entry, secret);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (value && typeof value === "object") {
+    for (const entry of Object.values(value)) {
+      const found = findCredentialMaterial(entry, secret);
+      if (found) return found;
+    }
+  }
+  return null;
+};
 const normalizeRawInput = (value, secret) => sanitizeValue(value, secret ?? "");
 const writeText = (file, value) => {
   NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
@@ -99,17 +142,13 @@ const extractJson = (raw) => {
 };
 
 const redactString = (value, secret) => {
-  let text = String(value);
+  let text = scrubEnvAssignments(value);
   if (secret) text = text.split(secret).join("[REDACTED_API_KEY]");
   text = text
     .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, "[REDACTED_TOKEN]")
     .replace(/github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED_TOKEN]")
     .replace(/sk-[A-Za-z0-9_-]{20,}/g, "[REDACTED_TOKEN]")
     .replace(/AKIA[0-9A-Z]{16}/g, "[REDACTED_TOKEN]")
-    .replace(
-      /\b(?:TRULYOPEN_AGENT_API_KEY|GH_TOKEN|GITHUB_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY)=\S+/g,
-      "[REDACTED_ENV]",
-    )
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{10,}/gi, "Bearer [REDACTED_TOKEN]")
     .replace(
       /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
@@ -252,10 +291,18 @@ const commandSanitize = (args) => {
   if (!Number.isInteger(round) || round < 1) throw new Error("invalid --round");
   const secret = process.env.TRULYOPEN_AGENT_API_KEY ?? "";
   const failures = [];
+  const sanitizedReports = new Map();
   for (const dimension of DIMENSIONS) {
     const rawFile = NodePath.join(rawDir, `report-${dimension}.json`);
     try {
-      const parsed = normalizeRawInput(readReportFile(rawFile), secret);
+      const rawParsed = readReportFile(rawFile);
+      const credential = findCredentialMaterial(rawParsed, secret);
+      if (credential) {
+        throw new Error(
+          `report-${dimension} contains prohibited credential material (${credential})`,
+        );
+      }
+      const parsed = normalizeRawInput(rawParsed, secret);
       if (secret && JSON.stringify(parsed).includes(secret)) {
         throw new Error(`report-${dimension} still contains protected secret material`);
       }
@@ -263,15 +310,18 @@ const commandSanitize = (args) => {
       if (checked.errors.length > 0) {
         throw new Error(`report-${dimension} invalid: ${checked.errors.join("; ")}`);
       }
-      writeText(
-        NodePath.join(outDir, `report-${dimension}.json`),
-        `${JSON.stringify(sanitizeValue(checked.report, secret), null, 2)}\n`,
-      );
+      sanitizedReports.set(dimension, sanitizeValue(checked.report, secret));
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }
   }
   if (failures.length > 0) throw new Error(failures.join("\n"));
+  for (const dimension of DIMENSIONS) {
+    writeText(
+      NodePath.join(outDir, `report-${dimension}.json`),
+      `${JSON.stringify(sanitizedReports.get(dimension), null, 2)}\n`,
+    );
+  }
   // Raw agent output and unsanitized reports must never be uploaded or kept alongside reports.
   for (const dimension of DIMENSIONS) {
     NodeFS.rmSync(NodePath.join(rawDir, `report-${dimension}.json`), { force: true });
@@ -720,19 +770,18 @@ const commandRecordRound = (args) => {
       }
     }
     const repairFilesRaw = NodeFS.existsSync(repairFilesArg) ? readText(repairFilesArg) : "";
-    const changedFiles = repairFilesRaw
+    const changedFileCount = repairFilesRaw
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.length > 0)
-      .slice(0, 200)
-      .map((line) => line.slice(0, 300));
+      .slice(0, 1000).length;
     repairSummary = sanitizeValue(
       {
         round,
         audited_sha: auditedSha,
         head_sha: head,
         commit: head,
-        changed_files: changedFiles,
+        changed_file_count: changedFileCount,
         fixed_findings: fixedFindings.slice(0, 50),
       },
       process.env.TRULYOPEN_AGENT_API_KEY ?? "",
@@ -762,9 +811,7 @@ const commandRecordRound = (args) => {
         "## Repair summary",
         "",
         `- repair commit: ${safeRepair.commit}`,
-        `- changed files (${safeRepair.changed_files.length}): ${
-          safeRepair.changed_files.length > 0 ? safeRepair.changed_files.join(", ") : "none"
-        }`,
+        `- changed files count: ${safeRepair.changed_file_count}`,
         "",
       ];
       NodeFS.appendFileSync(summaryPath, repairLines.join("\n"));
@@ -778,6 +825,45 @@ const commandRecordRound = (args) => {
     passed: result.state.passed ? "true" : "false",
   });
   if (result.error) throw new Error(result.error);
+};
+
+const commandPrune = (args) => {
+  const dir = requiredArg(args, "dir");
+  if (!NodeFS.existsSync(dir)) throw new Error("audit report directory is missing");
+  const rootStat = NodeFS.lstatSync(dir);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new Error("audit report directory must be a real directory");
+  }
+  const removed = [];
+  const removePath = (full) => {
+    NodeFS.rmSync(full, { recursive: true, force: true });
+    removed.push(full);
+  };
+  const prune = (current, prefix) => {
+    for (const entry of NodeFS.readdirSync(current, { withFileTypes: true })) {
+      const full = NodePath.join(current, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const stat = NodeFS.lstatSync(full);
+      if (stat.isSymbolicLink()) {
+        removePath(full);
+        continue;
+      }
+      if (stat.isDirectory()) {
+        if (prefix !== "" || !/^round-\d+$/.test(entry.name)) {
+          removePath(full);
+          continue;
+        }
+        prune(full, rel);
+        if (NodeFS.readdirSync(full).length === 0) removePath(full);
+        continue;
+      }
+      if (!stat.isFile() || !REPORT_FILE_PATTERN.test(rel)) {
+        removePath(full);
+      }
+    }
+  };
+  prune(dir, "");
+  return removed.length;
 };
 
 const commandDiagnostics = (args) => {
@@ -883,6 +969,9 @@ const main = () => {
       break;
     case "final-gate":
       commandFinalGate(args);
+      break;
+    case "prune":
+      commandPrune(args);
       break;
     case "diagnostics":
       commandDiagnostics(args);

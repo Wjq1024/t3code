@@ -327,7 +327,10 @@ the final `SOURCE_SHA`.
   safe diagnostics without API keys, tokens, environment dumps or raw logs.
 - Audit reports are sanitized and saved as the `trulyopen-audit-report` artifact. Each round
   records its candidate SHA, round number, findings, retained-item justifications, and (when
-  applicable) a sanitized repair summary. Reports and artifacts must never contain API keys,
+  applicable) a sanitized repair summary. Environment-variable assignment lines in report
+  `verification`/`evidence` text are scrubbed to `[REDACTED_ENV]` before schema validation, while
+  reports containing actual tokens, API keys, private keys or Bearer credentials are rejected
+  fail-closed and never written to artifacts. Reports and artifacts must never contain API keys,
   tokens, credentials, environment-variable dumps, or raw sensitive logs. The model API key is
   injected only into the controlled audit/repair agent processes; verification, clean-checkout
   validation, dependency installation, push, build and publish never receive it. Audit agents run
@@ -342,6 +345,51 @@ the final `SOURCE_SHA`.
   protected-path checks. Per-round and total timeouts, the 15-round cap, one repair pass per round,
   and the existing failure-issue fail-closed path bound cost and prevent unbounded loops.
 
+### 10. Release-surface, documentation and UI consistency (from audit rounds A/D)
+
+The independent audit loop treats these as real product/documentation issues to fix in the
+candidate (all are non-protected paths unless noted; never edit `.github/**`, `.env.example`,
+the root `package.json`, lock/workspace files, `.repos/**`, project OpenCode/instructions config
+files, or scripts outside the allowlist):
+
+- `apps/marketing/src/lib/releases.ts`, `apps/marketing/src/pages/[...locale]/download.astro`,
+  `apps/marketing/src/components/home/DownloadButtons.astro`, `apps/marketing/src/lib/site.ts`,
+  `apps/marketing/src/pages/llms.txt.ts`, `apps/docs/blume.config.ts`: point release/download
+  feeds and links at `Wjq1024/t3code`; remove upstream `pingdotgg/t3code` feeds and nightly CLI
+  rows that contradict the fork's stable-only policy.
+- `apps/marketing/src/pages/privacy-policy.astro`, `apps/web/src/legalLinks.ts`,
+  `apps/mobile/src/features/settings/lib/legal-document-url.ts`,
+  `apps/mobile-nitro/src/features/settings/AboutScreens.tsx`: replace/update stale upstream
+  PostHog/Axiom/crash-trace/privacy-settings claims and point legal URLs at accurate fork copy.
+- `README.md`, `docs/user/updating.md`, `docs/user/triage.md`, `docs/user/background-service.md`,
+  `docs/user/cli.md`, `docs/user/install.md`, `docs/user/faq.md`, `docs/user/telemetry.md`:
+  remove upstream `npx t3`/`npm t3`/nightly/registry instructions and disabled auto-update claims;
+  document fork release/CLI update behavior, stable-only releases and mobile store warnings.
+- Shipped UI/CLI copy that emits `npx t3@...`: `apps/web/src/hooks/useStartTriage.ts`,
+  `apps/web/src/lib/bootError.ts`, `apps/web/src/versionSkew.ts`,
+  `apps/server/src/serverOwnership.ts`, `apps/server/src/cli/pair.ts`,
+  `apps/server/src/cli/install.ts`, `apps/server/src/preview/ServerBrowserStream.ts`,
+  `packages/client-runtime/src/preview/serverBrowserStream.ts`,
+  `apps/desktop/src/backend/DesktopHomeOwner.ts`, `apps/desktop/src/wsl/DesktopWslBackend.ts`,
+  `apps/mobile/src/features/triage/useStartTriage.ts`,
+  `apps/mobile-nitro/src/features/triage/useStartTriage.ts`, and
+  `apps/web/src/components/settings/MobileAppSettingsRow.tsx`: emit fork install/update paths and
+  warn about upstream telemetry builds instead of pointing users to them.
+- `apps/server/src/cloud/npmRelease.ts` and self-update/update-UX code: keep version discovery on
+  fork GitHub Releases and handle missing migration metadata without claiming npm registry checks;
+  update tests/docs consistently.
+- `apps/mobile/app.config.ts`, `apps/mobile/src/features/diagnostics/SettingsDiagnosticsRouteScreen.tsx`
+  and related mobile diagnostics code: keep OTA disabled while preserving allowed local startup
+  crash diagnostics or updating docs if intentionally unavailable.
+- `packaging/aur/scripts/release.sh`, `packaging/aur/*/PKGBUILD` and `scripts/aur-release.test.ts`:
+  make fork recipes/tests coherent with fork release publication.
+- `docs/operations/05_relay-observability.md`, `docs/internals/08_product-analytics.md`,
+  `docs/README.md`, `.env.example` and related stale telemetry docs: update/remove removed
+  telemetry references. If a finding only concerns a protected path (for example `.github/**` or
+  `.env.example`) and cannot be fixed under the allowlist, report it accurately; low findings may
+  be `retained` with a factual justification, while high/blocker findings must be fixed or
+  reported as real.
+
 ## Verification (required before finishing)
 
 Run the full verification suite from the repository root and fix every failure:
@@ -355,8 +403,8 @@ If the script path is unavailable, run the same steps manually:
 
 ```bash
 node "$TRULYOPEN_VERIFY_SCRIPT" --root .
-node --test .github/trulyopen/audit-gate.test.mjs .github/trulyopen/verify-workflow.test.mjs
-./node_modules/.bin/vp run check apps/server/src apps/server/testkit apps/server/stories apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src packages/shared/src packages/client-runtime/src packages/client-runtime/stories packages/client-runtime/testkit packages/contracts/src infra/relay/src scripts apps/server/vite.config.ts apps/web/vite.config.ts apps/desktop/vite.config.ts
+node --test "${TRULYOPEN_VERIFY_SCRIPT%/*}/audit-gate.test.mjs" "${TRULYOPEN_VERIFY_SCRIPT%/*}/verify-workflow.test.mjs"
+./node_modules/.bin/vp run check apps/server/src apps/server/testkit apps/server/stories apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src packages/shared/src packages/client-runtime/src packages/client-runtime/stories packages/client-runtime/testkit packages/contracts/src packages/ssh/src packages/provider-core/src infra/relay/src scripts apps/server/vite.config.ts apps/web/vite.config.ts apps/desktop/vite.config.ts
 node scripts/i18n-check.ts apps/web apps/mobile apps/desktop
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
@@ -388,7 +436,9 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   apps/mobile/src/features/observability/tracing.test.ts \
   apps/mobile/src/persistence/mobile-storage.test.ts \
   apps/mobile/src/features/cloud/linkEnvironment.test.ts \
-  apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
+  apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts \
+  packages/ssh/src/tunnel.test.ts \
+  packages/provider-core/src/server/failure.test.ts
 ```
 
 If a check reports formatting, run `./node_modules/.bin/vp fmt <files-it-listed>` and re-run.

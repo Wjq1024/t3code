@@ -26,6 +26,8 @@ TRULYOPEN_WORKFLOW_FILE="${TRULYOPEN_WORKFLOW_FILE:-}" node --test \
   packages/client-runtime/stories \
   packages/client-runtime/testkit \
   packages/contracts/src \
+  packages/ssh/src \
+  packages/provider-core/src \
   infra/relay/src \
   scripts \
   apps/server/vite.config.ts \
@@ -62,4 +64,6 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   apps/mobile/src/features/observability/tracing.test.ts \
   apps/mobile/src/persistence/mobile-storage.test.ts \
   apps/mobile/src/features/cloud/linkEnvironment.test.ts \
-  apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
+  apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts \
+  packages/ssh/src/tunnel.test.ts \
+  packages/provider-core/src/server/failure.test.ts

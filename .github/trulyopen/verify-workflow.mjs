@@ -153,16 +153,47 @@ export function validateWorkflowText(text) {
     if (!automationHash) errors.push("automation_hash step is missing");
     requirePattern(
       errors,
-      "automation_hash must compute a tree digest output",
+      "automation_hash must compute a files tree digest output for verify_candidate",
       automationHash,
-      /echo\s+"tree=\$\{tree\}"\s*>>\s*"\$GITHUB_OUTPUT"/,
+      /echo\s+"tree=\$\{files_tree\}"\s*>>\s*"\$GITHUB_OUTPUT"/,
     );
     requirePattern(
       errors,
-      "automation_hash must hash audit-gate/AUDIT/tests/workflow files",
+      "automation_hash must compute a runtime digest including agent-config",
       automationHash,
-      /audit-gate\.mjs verify-workflow\.mjs audit-gate\.test\.mjs verify-workflow\.test\.mjs/,
+      /echo\s+"runtime=\$\{runtime_tree\}"\s*>>\s*"\$GITHUB_OUTPUT"/,
     );
+    requirePattern(
+      errors,
+      "automation_hash must hash the generated agent provider config",
+      automationHash,
+      /agent-config\/opencode\/opencode\.json/,
+    );
+    requirePattern(
+      errors,
+      "prepare steps must verify the runtime digest including agent config",
+      prepare,
+      /EXPECTED_AUTOMATION_SHA:\s*\$\{\{ steps\.automation_hash\.outputs\.runtime \}\}/,
+    );
+    const configureIndex = prepare.indexOf("- id: configure");
+    const preflightIndex = prepare.indexOf("- name: Preflight agent model");
+    const hashIndex = prepare.indexOf("- id: automation_hash");
+    const initialAgentIndex = prepare.indexOf("- name: Run de-telemetry agent");
+    if (
+      configureIndex === -1 ||
+      preflightIndex === -1 ||
+      hashIndex === -1 ||
+      initialAgentIndex === -1 ||
+      !(
+        configureIndex < preflightIndex &&
+        preflightIndex < hashIndex &&
+        hashIndex < initialAgentIndex
+      )
+    ) {
+      errors.push(
+        "automation_hash must run after configure/preflight (so agent-config is hashed) and before any agent/audit step",
+      );
+    }
     requirePattern(
       errors,
       "prepare must run audit automation self-tests",
@@ -175,7 +206,13 @@ export function validateWorkflowText(text) {
       prepare,
       /cp \.github\/workflows\/trulyopen-release\.yml "\$RUNNER_TEMP\/trulyopen\/trulyopen-release\.yml"/,
     );
-    for (const stepId of ["audit_loop_init", "initial_candidate", "audit_final_gate"]) {
+    for (const stepId of [
+      "audit_loop_init",
+      "initial_candidate",
+      "candidate_guard",
+      "audit_final_gate",
+      "prune_reports",
+    ]) {
       if (!stepById(prepare, stepId)) errors.push(`prepare step ${stepId} is missing`);
     }
     const finalGate = stepById(prepare, "audit_final_gate");
@@ -191,6 +228,64 @@ export function validateWorkflowText(text) {
       finalGate,
       /EXPECTED_AUTOMATION_SHA/,
     );
+    const candidateGuard = stepById(prepare, "candidate_guard");
+    requirePattern(
+      errors,
+      "candidate_guard must enforce protected path allowlist over the full candidate diff",
+      candidateGuard,
+      /git diff --no-renames --name-only -z "\$\{base_sha\}\.\.\$\{head_sha\}"/,
+    );
+    if (!candidateGuard.includes('[[ "$head_sha" == "$base_sha" ]]')) {
+      errors.push("candidate_guard must reject candidates equal to the upstream base");
+    }
+    requirePattern(
+      errors,
+      "candidate_guard must enforce linear bounded history",
+      candidateGuard,
+      /rev-list --merges --count/,
+    );
+    const existingRefStep = stepByName(prepare, "Checkout existing fork ref");
+    requirePattern(
+      errors,
+      "existing ref checkout must reject protected-path changes before running candidate code",
+      existingRefStep,
+      /git diff --no-renames --name-only -z "\$\{upstream_sha\}\.\.\$\{source_sha\}"/,
+    );
+    if (!existingRefStep.includes('[[ "${source_sha}" == "${upstream_sha}" ]]')) {
+      errors.push("existing ref checkout must reject equality with upstream tag");
+    }
+    requirePattern(
+      errors,
+      "hidden index flag checks must reject uppercase skip-worktree tags",
+      prepare,
+      /tag == "S"/,
+    );
+    if (!prepare.includes("\\.repos\\/|\\.opencode\\/|\\.agents\\/|\\.claude\\/")) {
+      errors.push("hidden index flag checks must allow only sparse-excluded config paths");
+    }
+    for (const [label, step] of [
+      [
+        "initial verification",
+        stepByName(prepare, "Verify agent changes (clean environment, no secret)"),
+      ],
+      [
+        "repaired verification",
+        stepByName(prepare, "Verify repaired agent changes (clean environment, no secret)"),
+      ],
+    ]) {
+      requirePattern(
+        errors,
+        `${label} must clear GitHub file-command variables before running candidate code`,
+        step,
+        /unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY/,
+      );
+      requirePattern(
+        errors,
+        `${label} must verify automation files after candidate verification`,
+        step,
+        /Automation files were modified during verification/,
+      );
+    }
     requirePattern(
       errors,
       "prepare must upload sanitized audit reports even on failure",
@@ -199,9 +294,23 @@ export function validateWorkflowText(text) {
     );
     requirePattern(
       errors,
-      "sanitized audit report upload must use if: always()",
+      "sanitized audit report upload must use if: always() gated on successful report pruning",
       prepare,
-      /- name: Upload sanitized audit reports\s*\n\s+if: always\(\)/,
+      /- name: Upload sanitized audit reports\s*\n\s+if: always\(\) && steps\.prune_reports\.outcome == 'success'/,
+    );
+    const pruneStep = stepById(prepare, "prune_reports");
+    if (!pruneStep) errors.push("prune_reports step is missing");
+    requirePattern(
+      errors,
+      "prune_reports must remove non-allowlisted files via audit-gate prune",
+      pruneStep,
+      /audit-gate\.mjs" prune --dir "\$AUTOMATION_DIR\/audit-report"/,
+    );
+    requirePattern(
+      errors,
+      "prune_reports must run even when earlier steps fail",
+      pruneStep,
+      /^        if: always\(\)\s*$/m,
     );
     requirePattern(
       errors,
@@ -545,9 +654,27 @@ export function validateWorkflowText(text) {
       );
       requirePattern(
         errors,
-        `r${round}_verify must check hidden index flags`,
+        `r${round}_verify must check hidden index flags including uppercase skip-worktree`,
         verify,
-        /git ls-files -v/,
+        /tag == "S"/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_verify must clear GitHub file-command variables before candidate code`,
+        verify,
+        /unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY/,
+      );
+      requirePattern(
+        errors,
+        `r${round}_verify must verify automation files after candidate verification`,
+        verify,
+        new RegExp(`Automation files were modified during verification in round ${round}`),
+      );
+      requirePattern(
+        errors,
+        `r${round}_verify must set trusted PATH and clear BASH_ENV/NODE_OPTIONS/LD_PRELOAD`,
+        verify,
+        /PATH:\s*\$\{\{ steps\.toolchain\.outputs\.path \}\}[\s\S]{0,160}?BASH_ENV: ""[\s\S]{0,160}?NODE_OPTIONS: ""[\s\S]{0,160}?LD_PRELOAD: ""/,
       );
       requirePattern(
         errors,
@@ -557,10 +684,27 @@ export function validateWorkflowText(text) {
       );
       requirePattern(
         errors,
-        `r${round}_commit must reject assume-unchanged/skip-worktree flags`,
+        `r${round}_commit must reject assume-unchanged and skip-worktree flags`,
         commit,
-        /assume-unchanged\/skip-worktree/,
+        /tag == "S"/,
       );
+      requirePattern(
+        errors,
+        `r${round}_commit must set trusted PATH and clear BASH_ENV/NODE_OPTIONS/LD_PRELOAD`,
+        commit,
+        /PATH:\s*\$\{\{ steps\.toolchain\.outputs\.path \}\}[\s\S]{0,160}?BASH_ENV: ""[\s\S]{0,160}?NODE_OPTIONS: ""[\s\S]{0,160}?LD_PRELOAD: ""/,
+      );
+      for (const [gateLabel, gateBlock] of [
+        ["validate", validate],
+        ["finalize", finalizeRound],
+      ]) {
+        requirePattern(
+          errors,
+          `r${round}_${gateLabel} must set trusted PATH and clear BASH_ENV/NODE_OPTIONS/LD_PRELOAD`,
+          gateBlock,
+          /PATH:\s*\$\{\{ steps\.toolchain\.outputs\.path \}\}/,
+        );
+      }
       requirePattern(
         errors,
         `r${round}_commit must reject protected paths with null-safe no-renames diff`,
@@ -682,6 +826,36 @@ export function validateWorkflowText(text) {
       verifyCandidate,
       /Clean verification modified the candidate checkout/,
     );
+    requirePattern(
+      errors,
+      "verify_candidate must enforce strict ancestry/count/linearity for both candidate modes",
+      verifyCandidate,
+      /git fetch --no-tags --depth=40 origin "\$\{SOURCE_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must enforce protected paths for both candidate modes",
+      verifyCandidate,
+      /git diff --no-renames --name-only -z "\$\{base_sha\}\.\.\$\{SOURCE_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must reject skip-worktree flags in clean checkout",
+      verifyCandidate,
+      /tag == "S"/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must clear GitHub file-command variables before candidate verification",
+      verifyCandidate,
+      /unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must verify automation files after candidate verification",
+      verifyCandidate,
+      /Automation files were modified during clean verification/,
+    );
   }
 
   const pushSource = jobBlock(text, "push_source");
@@ -742,6 +916,12 @@ export function validateWorkflowText(text) {
       "push_source must not embed credentials in a URL",
       pushSource,
       /https:\/\/[^"'\s]*@/,
+    );
+    requirePattern(
+      errors,
+      "push_source must re-check protected paths before pushing",
+      pushSource,
+      /git diff --no-renames --name-only -z "\$\{upstream_sha\}\.\.\$\{SOURCE_SHA\}"/,
     );
   }
 
@@ -903,8 +1083,12 @@ export function validateWorkflowText(text) {
     "cancel-in-progress: false",
     "timeout-minutes:",
     "git ls-files -v",
+    'tag == "S"',
     "assume-unchanged/skip-worktree",
     "--no-renames --name-only -z",
+    "unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY",
+    "candidate_guard",
+    "prune_reports",
     "core.hooksPath=/dev/null",
     "GIT_ASKPASS",
   ]) {

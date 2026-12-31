@@ -33,7 +33,11 @@ release pipeline:
    Each round also writes sanitized `round-N/diagnostics.json` with per-dimension A/B/C/D
    start/end times, duration, exit code, timeout flag and short error category; this file is
    generated before failing an audit step, so the always-uploaded artifact contains safe failure
-   diagnostics even when a subagent times out or crashes.
+   diagnostics even when a subagent times out or crashes. Environment-variable assignment lines
+   in report analysis/evidence text are scrubbed to `[REDACTED_ENV]` before validation, while
+   actual tokens, API keys, private keys and Bearer credentials reject the report fail-closed.
+   Before upload, `audit-gate.mjs prune` removes every file outside the explicit report allowlist
+   (round reports, summaries, repair summary, diagnostics, index) and rejects/removes symlinks.
 5. The final audit gate requires at least 5 successful rounds, a clean last round, and
    `audit_sha == SOURCE_SHA`; any commit after the last audit invalidates it. A separate
    `verify_candidate` job then re-runs the full verification suite on a clean checkout in a fresh
@@ -137,9 +141,16 @@ exposing secrets or raw logs.
   and agent raw logs/report inputs are never uploaded as artifacts (only sanitized round reports
   are uploaded). Agent processes run under `env -i` with fresh per-invocation HOME/config
   directories so sessions are independent and do not inherit GitHub output/environment files.
-  Automation files are integrity-hashed before and after agent steps. Each round enforces the
-  protected-path allowlist with null-safe `--no-renames` diffing and hidden-index-flag checks;
-  commit hooks are disabled and history changes are rejected. The fresh `verify_candidate` job
+  Automation files plus the generated provider config are integrity-hashed after configure and
+  checked before/after agent and verification steps. Verification steps unset
+  `GITHUB_ENV`/`GITHUB_PATH`/`GITHUB_OUTPUT`/`GITHUB_STEP_SUMMARY` before running candidate code,
+  later gate steps use a trusted PATH and clear `BASH_ENV`/`NODE_OPTIONS`/`LD_PRELOAD`. Each round
+  and the initial candidate guard enforce the protected-path allowlist with null-safe
+  `--no-renames` diffing, strict ancestry/linearity/commit-count checks for skip_agent/reuse refs,
+  and hidden-index-flag checks including uppercase `S` skip-worktree (allowing only known
+  sparse-excluded config paths); commit hooks are disabled and history changes are rejected.
+  Repair summaries record a file count and fixed-finding summaries rather than untrusted file
+  names. The fresh `verify_candidate` job
   and clean `push_source` job run no untrusted agent code; push credentials use an askpass helper
   and never appear in URLs/argv/logs. Build jobs receive no signing secrets
   (`release-desktop.yml` is called without `secrets:`). Audit subagents run under `env -i` with

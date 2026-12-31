@@ -183,8 +183,8 @@ NodeTest.test(
     expectError(auditWithoutEnvIsolation, "r1_audit must use env -i and a fresh HOME/config");
 
     const auditWithoutSecret = mutate(
-      "          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}\n          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}\n          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.tree }}\n        run: |\n          set -euo pipefail\n          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG\n          check_automation() {",
-      "          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}\n          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.tree }}\n        run: |\n          set -euo pipefail\n          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG\n          check_automation() {",
+      "          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}\n          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}\n          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.runtime }}\n        run: |\n          set -euo pipefail\n          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG\n          check_automation() {",
+      "          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}\n          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.runtime }}\n        run: |\n          set -euo pipefail\n          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG\n          check_automation() {",
     );
     expectError(auditWithoutSecret, "r1_audit must receive the controlled agent API key");
 
@@ -194,11 +194,11 @@ NodeTest.test(
     );
     expectError(noNoRename, "r1_commit must reject protected paths with null-safe no-renames diff");
 
-    const noAssumeUnchanged = baseWorkflow.replaceAll(
-      "Tracked files have hidden index flags (assume-unchanged/skip-worktree).",
-      "Tracked files have hidden index flags.",
+    const noAssumeUnchanged = baseWorkflow.replaceAll('tag == "S" && path', 'tag == "X" && path');
+    expectError(
+      noAssumeUnchanged,
+      "r1_commit must reject assume-unchanged and skip-worktree flags",
     );
-    expectError(noAssumeUnchanged, "r1_commit must reject assume-unchanged/skip-worktree flags");
 
     const hooksEnabled = mutate(
       'git -c core.hooksPath=/dev/null commit -m "chore(trulyopen): audit round 1 fixes for ${UPSTREAM_TAG}"',
@@ -213,8 +213,8 @@ NodeTest.test(
     expectError(unpinnedAction, "action is not pinned to a full commit SHA");
 
     const unguardedConfigPaths = baseWorkflow.replaceAll(
-      '|| [[ "$path" =~ (^|/)(\\.opencode/|\\.agents/|\\.claude/|opencode\\.jsonc?$|AGENTS\\.md$|CLAUDE\\.md$) ]]',
-      "|| false",
+      "opencode\\.jsonc?$",
+      "no-opencode-json-config",
     );
     expectError(
       unguardedConfigPaths,
@@ -276,5 +276,137 @@ NodeTest.test(
       unsafePrepareTimeout,
       "prepare job timeout must not exceed the 360-minute GitHub-hosted job cap",
     );
+  },
+);
+
+NodeTest.test("C/D security and gate fixes are locked by static invariants", () => {
+  const configOutsideHash = baseWorkflow.replaceAll(
+    "agent-config/opencode/opencode.json",
+    "not-the-agent-config.json",
+  );
+  expectError(configOutsideHash, "automation_hash must hash the generated agent provider config");
+
+  const hashBeforeConfigure = mutate(
+    "      - id: automation_hash\n        name: Record automation checksums",
+    "      - id: moved_hash\n        name: Record automation checksums",
+  );
+  expectError(
+    hashBeforeConfigure,
+    "automation_hash must run after configure/preflight (so agent-config is hashed) and before any agent/audit step",
+  );
+
+  const missingGithubUnset = baseWorkflow.replaceAll(
+    "unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY",
+    "unset GITHUB_PATH",
+  );
+  expectError(
+    missingGithubUnset,
+    "r1_verify must clear GitHub file-command variables before candidate code",
+  );
+
+  const missingCandidateGuard = mutate(
+    "      - id: candidate_guard\n        name: Validate candidate history and protected paths",
+    "      - id: disabled_candidate_guard\n        name: Validate candidate history and protected paths",
+  );
+  expectError(missingCandidateGuard, "prepare step candidate_guard is missing");
+
+  const candidateGuardNoProtected = mutate(
+    '          done < <(git diff --no-renames --name-only -z "${base_sha}..${head_sha}")',
+    "          done < <(true)",
+  );
+  expectError(
+    candidateGuardNoProtected,
+    "candidate_guard must enforce protected path allowlist over the full candidate diff",
+  );
+
+  const missingPruneStep = mutate(
+    "      - id: prune_reports\n        name: Prune sanitized audit report directory",
+    "      - id: disabled_prune_reports\n        name: Prune sanitized audit report directory",
+  );
+  expectError(missingPruneStep, "prune_reports step is missing");
+
+  const uploadIgnoresPrune = mutate(
+    "        if: always() && steps.prune_reports.outcome == 'success'",
+    "        if: always()",
+  );
+  expectError(
+    uploadIgnoresPrune,
+    "sanitized audit report upload must use if: always() gated on successful report pruning",
+  );
+
+  const verifyCandidateNoDepth = mutate(
+    '            git fetch --no-tags --depth=40 origin "${SOURCE_SHA}"',
+    '            git fetch --no-tags --depth=1 origin "${SOURCE_SHA}"',
+  );
+  expectError(
+    verifyCandidateNoDepth,
+    "verify_candidate must enforce strict ancestry/count/linearity for both candidate modes",
+  );
+
+  const verifyCandidateNoProtected = mutate(
+    '          done < <(git diff --no-renames --name-only -z "${base_sha}..${SOURCE_SHA}")',
+    "          done < <(true)",
+  );
+  expectError(
+    verifyCandidateNoProtected,
+    "verify_candidate must enforce protected paths for both candidate modes",
+  );
+
+  const pushSourceNoProtected = mutate(
+    '          done < <(git diff --no-renames --name-only -z "${upstream_sha}..${SOURCE_SHA}")',
+    "          done < <(true)",
+  );
+  expectError(pushSourceNoProtected, "push_source must re-check protected paths before pushing");
+});
+
+NodeTest.test(
+  "verify-repo and verify.mjs include the audit-mandated package and scan coverage",
+  () => {
+    const repoRoot = NodePath.resolve(here, "../..");
+    const verifyRepo = NodeFS.readFileSync(
+      NodePath.join(repoRoot, ".github/trulyopen/verify-repo.sh"),
+      "utf8",
+    );
+    const verifyScript = NodeFS.readFileSync(
+      NodePath.join(repoRoot, ".github/trulyopen/verify.mjs"),
+      "utf8",
+    );
+    for (const required of ["packages/ssh/src", "packages/provider-core/src"]) {
+      NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must check ${required}`);
+    }
+    for (const required of [
+      "packages/ssh/src/tunnel.test.ts",
+      "packages/provider-core/src/server/failure.test.ts",
+    ]) {
+      NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must run ${required}`);
+    }
+    for (const required of [
+      "apps/marketing/src",
+      "scripts/install.sh",
+      "scripts/install.ps1",
+      "scripts/npm-launcher/t3.mjs",
+      "packaging/aur/scripts/release.sh",
+      "packaging/aur/t3code-bin/PKGBUILD",
+      "apps/marketing/src/pages/privacy-policy.astro",
+      '".astro"',
+    ]) {
+      NodeAssert.ok(
+        verifyScript.includes(required),
+        `verify.mjs must include scan coverage ${required}`,
+      );
+    }
+    const auditGate = NodeFS.readFileSync(
+      NodePath.join(repoRoot, ".github/trulyopen/audit-gate.mjs"),
+      "utf8",
+    );
+    NodeAssert.equal(
+      auditGate.includes("changed_files"),
+      false,
+      "repair summary must not record raw file names",
+    );
+    NodeAssert.ok(auditGate.includes("changed_file_count"));
+    NodeAssert.ok(auditGate.includes("prohibited credential material"));
+    NodeAssert.ok(auditGate.includes("scrubEnvAssignments"));
+    NodeAssert.ok(auditGate.includes("commandPrune"));
   },
 );

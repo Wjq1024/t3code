@@ -350,7 +350,7 @@ NodeTest.test(
       repairSummary: {
         round: 5,
         commit: SHA_B,
-        changed_files: ["apps/example.ts"],
+        changed_file_count: 1,
         fixed_findings: [{ dimension: "B", severity: "high", summary: "Real issue" }],
       },
     });
@@ -407,81 +407,213 @@ NodeTest.test("exceeding the configured maximum without a clean round fails clos
   }
 });
 
-NodeTest.test(
-  "sanitize redacts secrets/tokens, strips raw logs and rejects environment dumps",
-  () => {
+NodeTest.test("sanitize scrubs environment assignments and accepts the report", () => {
+  const scratch = makeTemp();
+  const rawDir = NodePath.join(scratch, "raw");
+  const outDir = NodePath.join(scratch, "out");
+  for (const dimension of DIMENSIONS) {
+    writeJson(
+      NodePath.join(rawDir, `report-${dimension}.json`),
+      makeReport({
+        dimension,
+        summary:
+          dimension === "A"
+            ? "checked command output; PATH=/usr/bin:/bin\nHOME=/root\nTRULYOPEN_AGENT_API_KEY=redacted-value"
+            : "Independent review completed.",
+        verification:
+          dimension === "A"
+            ? ["env output: GITHUB_TOKEN=value-for-test", "node verify.mjs --root .: passed"]
+            : ["node verify.mjs --root .: passed"],
+      }),
+    );
+  }
+  const result = runCli(
+    ["sanitize", "--raw-dir", rawDir, "--out-dir", outDir, "--sha", SHA_A, "--round", "1"],
+    { TRULYOPEN_AGENT_API_KEY: "sk-test-super-secret-api-key-123456" },
+  );
+  NodeAssert.equal(result.status, 0, result.stderr);
+  for (const dimension of DIMENSIONS) {
+    const rawFile = NodePath.join(rawDir, `report-${dimension}.json`);
+    NodeAssert.equal(NodeFS.existsSync(rawFile), false, "raw report files must be removed");
+    const text = NodeFS.readFileSync(NodePath.join(outDir, `report-${dimension}.json`), "utf8");
+    NodeAssert.equal(/PATH=|HOME=|TRULYOPEN_AGENT_API_KEY=|GITHUB_TOKEN=/.test(text), false);
+    const parsed = JSON.parse(text);
+    NodeAssert.equal(parsed.candidate_sha, SHA_A);
+    NodeAssert.equal(parsed.round, 1);
+  }
+  const reportA = JSON.parse(NodeFS.readFileSync(NodePath.join(outDir, "report-A.json"), "utf8"));
+  NodeAssert.match(reportA.summary, /\[REDACTED_ENV\]/);
+  NodeAssert.match(reportA.summary, /checked command output/);
+  NodeAssert.match(reportA.verification[0], /\[REDACTED_ENV\]/);
+  NodeAssert.equal(reportA.verification[1], "node verify.mjs --root .: passed");
+});
+
+NodeTest.test("real credentials are rejected fail-closed and never enter the artifact", () => {
+  const cases = [
+    ["ghp", "ghp_0123456789abcdefghijklmnopqrstuvwxyz"],
+    ["github_pat", "github_pat_1234567890abcdefghijklmnopqrstuvwxyz"],
+    ["sk", "sk-test-super-secret-api-key-123456"],
+    [
+      "private key",
+      "-----BEGIN PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
+    ],
+    ["bearer", "Bearer abcdefghijklmnopqrstuvwxyz123456"],
+  ];
+  for (const [label, secret] of cases) {
     const scratch = makeTemp();
     const rawDir = NodePath.join(scratch, "raw");
     const outDir = NodePath.join(scratch, "out");
-    const apiKey = "sk-test-super-secret-api-key-123456";
-    const leakedToken = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
     for (const dimension of DIMENSIONS) {
       writeJson(
         NodePath.join(rawDir, `report-${dimension}.json`),
         makeReport({
           dimension,
-          status: dimension === "B" ? "issues_found" : "clean",
-          summary: dimension === "A" ? `summary contains ${apiKey} and ${leakedToken}` : "ok",
-          findings:
-            dimension === "B"
-              ? [
-                  {
-                    severity: "high",
-                    status: "real",
-                    summary: `leaked ${apiKey}`,
-                    evidence: `token ${leakedToken}`,
-                    fix: "rotate",
-                  },
-                ]
-              : [],
+          summary: dimension === "B" ? `found ${secret}` : "clean",
         }),
       );
     }
     const result = runCli(
       ["sanitize", "--raw-dir", rawDir, "--out-dir", outDir, "--sha", SHA_A, "--round", "1"],
-      { TRULYOPEN_AGENT_API_KEY: apiKey },
+      { TRULYOPEN_AGENT_API_KEY: secret.startsWith("sk-") ? secret : "unused-key" },
     );
-    NodeAssert.equal(result.status, 0, result.stderr);
-    for (const dimension of DIMENSIONS) {
-      const rawFile = NodePath.join(rawDir, `report-${dimension}.json`);
-      NodeAssert.equal(NodeFS.existsSync(rawFile), false, "raw report files must be removed");
-      const text = NodeFS.readFileSync(NodePath.join(outDir, `report-${dimension}.json`), "utf8");
-      NodeAssert.equal(text.includes(apiKey), false);
-      NodeAssert.equal(text.includes(leakedToken), false);
-      const parsed = JSON.parse(text);
-      NodeAssert.equal(parsed.candidate_sha, SHA_A);
-      NodeAssert.equal(parsed.round, 1);
+    NodeAssert.notEqual(result.status, 0, `${label} must be rejected`);
+    NodeAssert.match(result.stderr, /prohibited credential material/);
+    NodeAssert.equal(result.stderr.includes(secret), false, "error must not echo credentials");
+    if (NodeFS.existsSync(outDir)) {
+      NodeAssert.equal(NodeFS.readdirSync(outDir).length, 0, "no artifact report may be written");
     }
-    const reportA = NodeFS.readFileSync(NodePath.join(outDir, "report-A.json"), "utf8");
-    NodeAssert.match(reportA, /\[REDACTED_API_KEY\]/);
-    NodeAssert.match(reportA, /\[REDACTED_TOKEN\]/);
+  }
 
-    const envRaw = NodePath.join(scratch, "env-raw");
-    const envOut = NodePath.join(scratch, "env-out");
-    for (const dimension of DIMENSIONS) {
-      writeJson(
-        NodePath.join(envRaw, `report-${dimension}.json`),
-        makeReport({
-          dimension,
-          summary: dimension === "C" ? "PATH=/usr/bin\nHOME=/root" : "ok",
-        }),
-      );
-    }
-    const envResult = runCli([
-      "sanitize",
-      "--raw-dir",
-      envRaw,
-      "--out-dir",
-      envOut,
-      "--sha",
-      SHA_A,
-      "--round",
-      "1",
-    ]);
-    NodeAssert.notEqual(envResult.status, 0);
-    NodeAssert.match(envResult.stderr, /raw environment variable dump/);
+  const scratch = makeTemp();
+  const rawDir = NodePath.join(scratch, "raw");
+  const outDir = NodePath.join(scratch, "out");
+  const apiKey = "custom-secret-value-not-matching-token-prefixes";
+  for (const dimension of DIMENSIONS) {
+    writeJson(
+      NodePath.join(rawDir, `report-${dimension}.json`),
+      makeReport({
+        dimension,
+        summary: dimension === "C" ? `verbatim ${apiKey}` : "clean",
+      }),
+    );
+  }
+  const result = runCli(
+    ["sanitize", "--raw-dir", rawDir, "--out-dir", outDir, "--sha", SHA_A, "--round", "1"],
+    { TRULYOPEN_AGENT_API_KEY: apiKey },
+  );
+  NodeAssert.notEqual(result.status, 0);
+  NodeAssert.match(result.stderr, /prohibited credential material/);
+  if (NodeFS.existsSync(outDir)) NodeAssert.equal(NodeFS.readdirSync(outDir).length, 0);
+});
+
+NodeTest.test(
+  "sanitize rejects invalid JSON, missing fields, symlinks and oversized reports atomically",
+  () => {
+    const runCase = (mutateDimension) => {
+      const scratch = makeTemp();
+      const rawDir = NodePath.join(scratch, "raw");
+      const outDir = NodePath.join(scratch, "out");
+      for (const dimension of DIMENSIONS) {
+        writeJson(
+          NodePath.join(rawDir, `report-${dimension}.json`),
+          makeReport({ dimension, status: "clean", findings: [] }),
+        );
+      }
+      mutateDimension(rawDir, outDir);
+      return {
+        result: runCli([
+          "sanitize",
+          "--raw-dir",
+          rawDir,
+          "--out-dir",
+          outDir,
+          "--sha",
+          SHA_A,
+          "--round",
+          "1",
+        ]),
+        outDir,
+      };
+    };
+
+    const invalidJson = runCase((rawDir) =>
+      NodeFS.writeFileSync(NodePath.join(rawDir, "report-B.json"), "{not json"),
+    );
+    NodeAssert.notEqual(invalidJson.result.status, 0);
+    NodeAssert.equal(NodeFS.existsSync(invalidJson.outDir), false);
+
+    const missingField = runCase((rawDir) => {
+      const report = makeReport({ dimension: "B", status: "clean", findings: [] });
+      delete report.summary;
+      writeJson(NodePath.join(rawDir, "report-B.json"), report);
+    });
+    NodeAssert.notEqual(missingField.result.status, 0);
+    NodeAssert.equal(NodeFS.existsSync(missingField.outDir), false);
+
+    const oversized = runCase((rawDir) =>
+      NodeFS.writeFileSync(NodePath.join(rawDir, "report-B.json"), "x".repeat(1024 * 1024 + 1)),
+    );
+    NodeAssert.notEqual(oversized.result.status, 0);
+    NodeAssert.match(oversized.result.stderr, /not a regular file under/);
+    NodeAssert.equal(NodeFS.existsSync(oversized.outDir), false);
+
+    const symlink = runCase((rawDir, outDir) => {
+      const real = NodePath.join(outDir, "real-report-B.json");
+      writeJson(real, makeReport({ dimension: "B", status: "clean", findings: [] }));
+      NodeFS.rmSync(NodePath.join(rawDir, "report-B.json"));
+      NodeFS.symlinkSync(real, NodePath.join(rawDir, "report-B.json"));
+    });
+    NodeAssert.notEqual(symlink.result.status, 0);
+    NodeAssert.equal(NodeFS.existsSync(symlink.outDir), true);
+    NodeAssert.equal(
+      NodeFS.readdirSync(symlink.outDir).some((name) => name.startsWith("report-")),
+      false,
+    );
   },
 );
+
+NodeTest.test("prune removes unexpected files and symlinks from the report directory", () => {
+  const scratch = makeTemp();
+  const reportDir = NodePath.join(scratch, "audit-report");
+  NodeFS.mkdirSync(NodePath.join(reportDir, "round-1"), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(reportDir, "round-1", "evil-dir"), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(reportDir, "unexpected-dir"), { recursive: true });
+  const allowed = [
+    "index.json",
+    "round-1/report-A.json",
+    "round-1/report-B.json",
+    "round-1/report-C.json",
+    "round-1/report-D.json",
+    "round-1/summary.json",
+    "round-1/summary.md",
+    "round-1/repair-summary.json",
+    "round-1/diagnostics.json",
+  ];
+  for (const rel of allowed) {
+    NodeFS.writeFileSync(NodePath.join(reportDir, rel), "{}\n");
+  }
+  NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/agent.log"), "RAW");
+  NodeFS.writeFileSync(NodePath.join(reportDir, "round-1/evil-dir/secret.txt"), "RAW");
+  NodeFS.writeFileSync(NodePath.join(reportDir, "unexpected-dir/file.txt"), "RAW");
+  NodeFS.writeFileSync(NodePath.join(reportDir, "extra.json"), "RAW");
+  NodeFS.symlinkSync(
+    NodePath.join(reportDir, "round-1/agent.log"),
+    NodePath.join(reportDir, "round-1/report-X.json"),
+  );
+  const result = runCli(["prune", "--dir", reportDir]);
+  NodeAssert.equal(result.status, 0, result.stderr);
+  NodeAssert.deepEqual(NodeFS.readdirSync(reportDir).sort(), ["index.json", "round-1"]);
+  NodeAssert.deepEqual(
+    NodeFS.readdirSync(NodePath.join(reportDir, "round-1")).sort(),
+    allowed
+      .filter((rel) => rel.startsWith("round-1/"))
+      .map((rel) => rel.slice("round-1/".length))
+      .sort(),
+  );
+  for (const rel of allowed) {
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(reportDir, rel)), true, rel);
+  }
+});
 
 NodeTest.test(
   "CLI loop records sanitized reports, repair summaries and enforces the final SHA gate",
@@ -532,7 +664,8 @@ NodeTest.test(
       NodeFS.readFileSync(NodePath.join(round5Dir, "repair-summary.json"), "utf8"),
     );
     NodeAssert.equal(repairSummary.commit, SHA_B);
-    NodeAssert.deepEqual(repairSummary.changed_files, ["apps/example.ts", "scripts/install.sh"]);
+    NodeAssert.equal(repairSummary.changed_file_count, 2);
+    NodeAssert.equal(repairSummary.changed_files, undefined);
     NodeAssert.equal(repairSummary.fixed_findings.length, 1);
     NodeAssert.match(
       NodeFS.readFileSync(NodePath.join(round5Dir, "summary.md"), "utf8"),

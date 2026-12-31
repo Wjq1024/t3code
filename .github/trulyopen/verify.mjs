@@ -42,6 +42,7 @@ const scanDirs = [
   "apps/mobile/scripts",
   "apps/mobile-nitro/src",
   "apps/mobile-nitro/scripts",
+  "apps/marketing/src",
 ];
 const packagesRoot = abs("packages");
 if (NodeFS.existsSync(packagesRoot)) {
@@ -59,9 +60,25 @@ const scanFiles = [
   "apps/desktop/vite.config.ts",
   "scripts/lib/public-config.ts",
   "scripts/build-desktop-artifact.ts",
+  "scripts/install.sh",
+  "scripts/install.ps1",
+  "scripts/npm-launcher/t3.mjs",
+  "packaging/aur/scripts/release.sh",
+  "packaging/aur/t3code-bin/PKGBUILD",
+  "packaging/aur/t3code-nightly-bin/PKGBUILD",
   "apps/mobile/app.config.ts",
 ];
-const codeExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
+const codeExtensions = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".astro",
+]);
 
 function shouldScan(relPath, name) {
   if (
@@ -71,6 +88,9 @@ function shouldScan(relPath, name) {
   ) {
     return false;
   }
+  // Legal policy prose legitimately references third-party privacy policies by name;
+  // stale policy content is reviewed by the audit loop rather than scanned as code.
+  if (relPath === "apps/marketing/src/pages/privacy-policy.astro") return false;
   const dot = name.lastIndexOf(".");
   return dot !== -1 && codeExtensions.has(name.slice(dot));
 }
