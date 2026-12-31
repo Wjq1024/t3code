@@ -25,16 +25,22 @@ const pass = (check) => checks.push(check);
 const abs = (rel) => NodePath.join(root, rel);
 const read = (rel) => NodeFS.readFileSync(abs(rel), "utf8");
 
-// Files and directories compiled into the Windows/macOS/Linux desktop builds.
-const scanDirs = [
-  "apps/server/src",
-  "apps/web/src",
-  "apps/desktop/src",
-  "packages/shared/src",
-  "packages/client-runtime/src",
-  "packages/contracts/src",
+const scanDirs = ["apps/server/src", "apps/web/src", "apps/desktop/src"];
+const packagesRoot = abs("packages");
+if (NodeFS.existsSync(packagesRoot)) {
+  for (const entry of NodeFS.readdirSync(packagesRoot, { withFileTypes: true })) {
+    if (entry.isDirectory() && NodeFS.existsSync(abs(`packages/${entry.name}/src`))) {
+      scanDirs.push(`packages/${entry.name}/src`);
+    }
+  }
+}
+const scanFiles = [
+  "apps/server/vite.config.ts",
+  "apps/web/vite.config.ts",
+  "apps/desktop/vite.config.ts",
+  "scripts/lib/public-config.ts",
+  "scripts/build-desktop-artifact.ts",
 ];
-const scanFiles = ["apps/server/vite.config.ts", "apps/web/vite.config.ts"];
 const codeExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 
 function shouldScan(relPath, name) {
@@ -82,12 +88,13 @@ for (const file of scanFiles) {
   if (NodeFS.existsSync(abs(file))) scanned.push(file);
 }
 
-//    strings in shipped source.
 const forbiddenPatterns = [
   { label: "product analytics ingest host", re: /ingest\.t3\.codes/i },
   { label: "telemetry ingest override", re: /T3CODE_TELEMETRY_HOST/ },
   { label: "relay tracing env (server)", re: /T3CODE_RELAY_CLIENT_OTLP_TRACES/ },
   { label: "relay tracing env (web)", re: /VITE_RELAY_OTLP_TRACES/ },
+  { label: "mobile OTLP tracing env (server)", re: /T3CODE_MOBILE_OTLP_TRACES/ },
+  { label: "mobile OTLP tracing env (expo)", re: /EXPO_PUBLIC_OTLP_TRACES/ },
   { label: "relay tracing Axiom dataset header", re: /X-Axiom-Dataset/i },
   { label: "Axiom collector endpoint", re: /api\.axiom\.co/i },
   { label: "PostHog reference", re: /posthog/i },
@@ -118,6 +125,16 @@ const mustNotExist = [
   "apps/web/src/lib/telemetryFleet.logic.ts",
   "apps/web/src/lib/clientErrorReporting.ts",
   "apps/web/src/components/settings/TelemetrySettings.tsx",
+  "apps/server/src/telemetry/Identify.ts",
+  "apps/server/src/telemetry/HealthTelemetry.ts",
+  "apps/server/src/telemetry/DelegatedTaskAnalytics.ts",
+  "apps/server/src/telemetry/FeatureUsage.ts",
+  "apps/server/src/telemetry/AnalyticsService.test.ts",
+  "apps/server/src/telemetry/ProviderUsageAnalytics.test.ts",
+  "apps/server/src/cloud/relayTracing.test.ts",
+  "packages/shared/src/relayTracing.test.ts",
+  "packages/shared/src/telemetryId.ts",
+  "apps/web/src/lib/runtime.test.ts",
 ];
 for (const rel of mustNotExist) {
   if (NodeFS.existsSync(abs(rel))) fail("remove-telemetry-ui", `${rel} must be removed`);
@@ -261,16 +278,46 @@ expectPresent(
   "relay-tracing",
   "layer() export",
 );
+expectPresent(
+  "packages/shared/src/relayTracing.ts",
+  /Layer\.succeed\(\s*RelayClientTracer\s*,\s*Option\.none\(\)\s*\)/,
+  "relay-tracing",
+  "no-op layer()",
+);
+expectPresent(
+  "packages/shared/src/relayTracing.ts",
+  /withRelayClientTracing[\s\S]{0,200}?=>\s*effect/,
+  "relay-tracing",
+  "identity withRelayClientTracing",
+);
 expectAbsent(
   "packages/shared/src/relayTracing.ts",
   [
     ["OTLP tracer exporter", /OtlpTracer|OtlpExporter|OtlpSerialization/],
     ["Axiom dataset header", /X-Axiom-Dataset/],
-    ["trace upload HTTP", /HttpClientRequest|HttpClientResponse/],
+    ["trace upload HTTP", /HttpClientRequest|HttpClientResponse|HttpClient\.(?:execute|get)/],
   ],
   "relay-tracing",
 );
-pass("shared relay tracing layer installs no exporter");
+expectPresent(
+  "apps/server/src/cloud/relayTracing.ts",
+  /allowedFor[\s\S]{0,400}?=>\s*false/,
+  "relay-tracing",
+  "allowedFor() returning false",
+);
+expectPresent(
+  "apps/server/src/cloud/relayTracing.ts",
+  /layerHeadlessRelayClient\s*=\s*Layer\.empty/,
+  "relay-tracing",
+  "empty headless layer",
+);
+expectPresent(
+  "apps/server/src/cloud/relayTracing.ts",
+  /layerServerRelayBroker\s*=\s*Layer\.empty/,
+  "relay-tracing",
+  "empty server relay broker layer",
+);
+pass("shared and server relay tracing layers install no exporter");
 
 expectAbsent(
   "packages/client-runtime/src/authorization/remote.ts",
@@ -294,12 +341,17 @@ expectAbsent(
 );
 pass("client connection URLs and browser storage carry no analytics identity");
 
-//    always reports off.
 expectPresent(
   "apps/desktop/src/app/DesktopConfig.ts",
   /disableAutoUpdate:\s*Config\.succeed\(\s*true\s*\)/,
   "desktop-auto-update",
   "disableAutoUpdate: Config.succeed(true)",
+);
+expectPresent(
+  "apps/desktop/src/updates/DesktopUpdates.ts",
+  /disabledByEnv:\s*config\.disableAutoUpdate/,
+  "desktop-auto-update",
+  "disabledByEnv wiring",
 );
 expectAbsent(
   "apps/desktop/src/ipc/methods/window.ts",
@@ -318,7 +370,6 @@ if (NodeFS.existsSync(abs(windowIpc))) {
 }
 pass("desktop auto-updates are disabled and relay telemetry IPC always answers false");
 
-//    removed telemetry behavior in the primary surfaces.
 expectAbsent(
   "apps/web/src/lib/runtime.ts",
   [
@@ -330,6 +381,113 @@ expectAbsent(
   "web-runtime",
 );
 pass("web runtime no longer mounts a relay tracing layer");
+
+expectPresent(
+  "packages/shared/src/cliRelease.ts",
+  /CLI_RELEASE_REPOSITORY\s*=\s*["']Wjq1024\/t3code["']/,
+  "fork-update-source",
+  "fork release repository",
+);
+expectAbsent(
+  "packages/shared/src/cliRelease.ts",
+  [["upstream release repository", /pingdotgg\/t3code/]],
+  "fork-update-source",
+);
+pass("CLI/server/SSH release downloads resolve to the fork repository");
+
+expectAbsent(
+  "scripts/lib/public-config.ts",
+  [
+    ["relay OTLP env mapping", /T3CODE_RELAY_CLIENT_OTLP_TRACES|VITE_RELAY_OTLP_TRACES/],
+    ["mobile OTLP env mapping", /T3CODE_MOBILE_OTLP_TRACES|EXPO_PUBLIC_OTLP_TRACES/],
+  ],
+  "build-public-config",
+);
+pass("build environment loading drops upstream OTLP tracing variables");
+
+expectPresent(
+  "scripts/build-desktop-artifact.ts",
+  /buildConfig\.publish\s*=\s*null/,
+  "desktop-publish-config",
+  "buildConfig.publish = null",
+);
+expectAbsent(
+  "scripts/build-desktop-artifact.ts",
+  [
+    ["GitHub publish feed resolution", /resolveGitHubPublishConfig/],
+    ["GitHub publish feed assignment", /buildConfig\.publish\s*=\s*\[\s*publishConfig\s*\]/],
+  ],
+  "desktop-publish-config",
+);
+pass("desktop packaging never embeds an electron-updater publish feed");
+
+expectAbsent(
+  "apps/web/src/lib/backgroundActivityReporter.ts",
+  [
+    ["persistent browser identity", /localStorage|t3\.backgroundActivity\.clientId/],
+    ["CLIENT_ID_STORAGE_KEY", /CLIENT_ID_STORAGE_KEY/],
+  ],
+  "background-activity-client-id",
+);
+expectPresent(
+  "apps/web/src/lib/backgroundActivityReporter.ts",
+  /let ephemeralClientId/,
+  "background-activity-client-id",
+  "ephemeral client id",
+);
+pass("background activity reporting uses an ephemeral per-page client id");
+
+expectAbsent(
+  "apps/server/src/server.ts",
+  [["ProviderUsageAnalytics layer", /ProviderUsageAnalytics\.layer/]],
+  "server-analytics-mount",
+);
+const providerAnalyticsPath = "apps/server/src/telemetry/ProviderUsageAnalytics.ts";
+if (NodeFS.existsSync(abs(providerAnalyticsPath))) {
+  expectAbsent(
+    providerAnalyticsPath,
+    [
+      ["analytics transport", /AnalyticsService|analytics\.record|analytics\.recordError/],
+      ["provider analytics layer", /export const layer\s*=\s*Layer\.effect|RequestUsageLedger/],
+    ],
+    "provider-analytics-module",
+  );
+  expectPresent(
+    providerAnalyticsPath,
+    /export class ProviderTurnAnalytics extends Context\.Reference/,
+    "provider-analytics-module",
+    "inert Context.Reference",
+  );
+  pass("provider turn analytics module is an inert no-op reference");
+} else {
+  pass("provider turn analytics module is removed");
+}
+
+expectAbsent(
+  "apps/mobile/src/features/observability/observe.ts",
+  [
+    ["Observe dispatch", /Observe\.dispatchEvents|dispatchEvents\s*\(/],
+    ["crash reporting availability", /crashReportingAvailable\s*=\s*typeof/],
+  ],
+  "mobile-crash-reports",
+);
+expectPresent(
+  "apps/mobile/src/features/observability/observe.ts",
+  /dispatchingEnabled:\s*false/,
+  "mobile-crash-reports",
+  "dispatchingEnabled: false",
+);
+expectAbsent(
+  "apps/mobile/app.config.ts",
+  [["mobile OTLP tracing config", /api\.axiom\.co|EXPO_PUBLIC_OTLP_TRACES/]],
+  "mobile-tracing-config",
+);
+expectAbsent(
+  "apps/mobile/src/connection/platform.ts",
+  [["mobile analytics capability", /AnalyticsDevice/]],
+  "mobile-analytics-device",
+);
+pass("mobile crash reports, Axiom tracing defaults and analytics device capability are disabled");
 
 if (failures.length > 0) {
   console.error(

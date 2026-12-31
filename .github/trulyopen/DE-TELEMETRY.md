@@ -47,9 +47,14 @@ Reference approach that satisfies the gates:
   `RpcInstrumentation.makeRpcInstrumentationLayer`.
 - `apps/server/src/config.ts` and `apps/server/testkit/ProviderReplayHarness.ts`: remove
   `anonymousIdPath` and its directory setup.
-- `apps/server/src/telemetry/AnalyticsService.ts` is allowed to keep event helper files
-  (`eventProjection.ts`, `toolNames.ts`, `ProviderDimensions.ts`, `ProviderUsageAnalytics.ts`)
-  only if needed to compile. Never call a network client from them.
+- `apps/server/src/telemetry/ProviderUsageAnalytics.ts`: replace the recording ledger/layer with
+  only its exported types plus the no-op `ProviderTurnAnalytics extends Context.Reference`
+  default (no `layer` export, no `AnalyticsService`/`analytics.record` calls, no ledger). Delete
+  `ProviderUsageAnalytics.test.ts`. Keep `eventProjection.ts`, `toolNames.ts` and
+  `ProviderDimensions.ts` only as pure compile/type helpers where callers need them; never call
+  a network client or analytics service from them.
+- Delete `packages/shared/src/telemetryId.ts` and its test, and remove the `./telemetryId` export
+  from `packages/shared/package.json`; no source should reference it anymore.
 
 ### 2. Telemetry UI and web client collection are removed
 
@@ -73,6 +78,9 @@ Reference approach that satisfies the gates:
   `primaryRelayTracingAllowedAtom`; update `apps/web/src/state/server.test.ts` accordingly.
 - `apps/web/src/connection/platform.ts`: remove the analytics device capability, the
   `t3code:analytics-device-id` localStorage id and `AnalyticsDevice` context wiring.
+- `apps/web/src/lib/backgroundActivityReporter.ts`: do not persist a client identity in
+  `localStorage`; derive `clientId` from an in-memory `randomUUID()` generated once per page
+  load (no `t3.backgroundActivity.clientId` key, no `CLIENT_ID_STORAGE_KEY`).
 - `apps/web/src/cloud/publicConfig.ts`: keep Clerk/relay URL resolution, `hasCloudPublicConfig`
   and `resolveRelayClerkTokenOptions`; remove relay-tracing config/consent and client telemetry
   tier/labs readers.
@@ -85,6 +93,15 @@ Reference approach that satisfies the gates:
   Update `remote.test.ts` to expect no client analytics parameters and no analytics id reads.
 - Agent feedback stays entirely local: do not wire any delivery transport. Leave feedback
   records local (the inert analytics service returns `false`).
+- Mobile cleanup (non-shipped by this pipeline but part of the gate):
+  - `apps/mobile/src/features/observability/observe.ts`: set `crashReportingAvailable = false`
+    and always configure Observe with `dispatchingEnabled: false`; remove the relay URL check and
+    any `Observe.dispatchEvents` call.
+  - `apps/mobile/app.config.ts`: set `observability.tracesUrl/tracesDataset/tracesToken` to
+    `null`; remove the `https://api.axiom.co/v1/traces` default and `EXPO_PUBLIC_OTLP_TRACES_*`
+    reads.
+  - `apps/mobile/src/connection/platform.ts`: remove the `ClientCapabilities.AnalyticsDevice`
+    context entry.
 
 ### 3. Relay tracing is removed
 
@@ -98,6 +115,12 @@ Reference approach that satisfies the gates:
   `layerHeadlessRelayClient = Layer.empty` and `layerServerRelayBroker = Layer.empty`.
 - `apps/server/src/cloud/publicConfig.ts`: remove `resolveRelayClientTracingConfig`, the
   build-time tracing defines and `isRelayTracingEnabled` import.
+- `scripts/lib/public-config.ts`: remove all `mobileOtlpTraces*` / `relayClientOtlpTraces*`
+  fields and env mappings; strip any inherited env keys matching
+  `VITE_RELAY_OTLP_TRACES_*`, `T3CODE_RELAY_CLIENT_OTLP_TRACES_*`,
+  `T3CODE_MOBILE_OTLP_TRACES_*` or `EXPO_PUBLIC_OTLP_TRACES_*` from `loadRepoEnv()` so upstream
+  tracing tokens can never enter Vite/Expo builds. Add/keep the regression test in
+  `scripts/lib/public-config.test.ts`.
 - `apps/server/vite.config.ts` and `apps/web/vite.config.ts`: remove the relay tracing
   `__T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES__*` / `VITE_RELAY_OTLP_TRACES_*` defines and
   constants. Remove the `vite-env.d.ts` declarations.
@@ -110,11 +133,36 @@ Reference approach that satisfies the gates:
 ### 4. Auto-updates are hard-disabled
 
 - `apps/desktop/src/app/DesktopConfig.ts`: set
-  `disableAutoUpdate: Config.succeed(true)` (keep `mockUpdates` behavior). Packaged fork builds
+  `disableAutoUpdate: Config.succeed(true)` (keep `mockUpdates` behavior and keep
+  `disabledByEnv: config.disableAutoUpdate` wired in `DesktopUpdates.ts`). Packaged fork builds
   are unsigned and must never poll or apply an updater feed. Do not change any other config
   field.
+- `scripts/build-desktop-artifact.ts`: never configure an electron-updater/GitHub publish feed
+  (`buildConfig.publish = null`; only the local `mockUpdates` generic server may set one).
+  Remove the now-unused `resolveGitHubPublishConfig` and `isDesktopPreviewVersion` helpers so no
+  `app-update.yml` feed is written into packaged builds.
 
-### 5. Keep these working (do not remove)
+### 5. Fork release downloads and CLI/server updates
+
+All built-in release downloads (CLI update, background-service install, SSH runner bootstrap,
+server self-update, update/download links) must resolve from this fork's telemetry-free
+releases, never upstream `pingdotgg/t3code`:
+
+- `packages/shared/src/cliRelease.ts`: set `CLI_RELEASE_REPOSITORY = "Wjq1024/t3code"` and make
+  `desktopDownloadPage(...)` return `${CLI_RELEASES_PAGE_URL}/latest`.
+- `apps/server/src/cli/update.ts`: replace upstream `pingdotgg/t3code` references with the fork.
+- `apps/web/src/components/desktopUpdate.logic.ts`: set
+  `DEFAULT_DESKTOP_RELEASE_REPOSITORY = "Wjq1024/t3code"`.
+- `apps/desktop/src/app/DesktopStartupRecovery.ts`: point `RELEASES_URL` at
+  `https://github.com/Wjq1024/t3code/releases`.
+- `apps/web/src/branding.ts`: point `DESKTOP_DOWNLOAD_URL` at
+  `https://github.com/Wjq1024/t3code/releases/latest`.
+
+The workflow publishes fork releases under the same `vX.Y.Z` tag as upstream, so version-based
+archive URLs (`/releases/download/vX.Y.Z/t3-X.Y.Z-<platform>.tar.gz` plus `SHA256SUMS`) resolve
+to the fork's own telemetry-free CLI archives.
+
+### 6. Keep these working (do not remove)
 
 - T3 Connect / relay auth, Clerk public config, relay URL, mobile pairing and remote features.
 - User-configured OTLP export (Settings → Maintenance → Diagnostics) and local tracing.
@@ -122,7 +170,7 @@ Reference approach that satisfies the gates:
 - Existing public exports other packages and tests import, except where the removed telemetry
   code above is the only consumer (knip must pass).
 
-### 6. Translations and formatting
+### 7. Translations and formatting
 
 User-facing copy removals must update the web catalogs. Do not leave stale keys. If you add or
 change English copy, update every locale:
@@ -137,7 +185,7 @@ Then translate any new/changed keys in every `apps/web/src/i18n/translations/*.j
 Do not use `vp fmt` on the whole repo; only format the files you changed (or let the workflow's
 format check tell you which files need it).
 
-### 7. Hard constraints
+### 8. Hard constraints
 
 - Never edit `.github/trulyopen/**`, `.github/workflows/**` or `.repos/**`.
 - Never add network calls, analytics endpoints, publish config, or weaken verification.
@@ -148,14 +196,21 @@ format check tell you which files need it).
 
 ## Verification (required before finishing)
 
-Run all of these from the repository root and fix every failure:
+Run the full verification suite from the repository root and fix every failure:
+
+```bash
+bash "$TRULYOPEN_VERIFY_REPO_SCRIPT" . "$TRULYOPEN_VERIFY_SCRIPT"
+```
+
+If the script path is unavailable, run the same steps manually:
 
 ```bash
 node "$TRULYOPEN_VERIFY_SCRIPT" --root .
-./node_modules/.bin/vp run check apps/server/src apps/web/src apps/desktop/src packages/shared/src packages/client-runtime/src packages/contracts/src
+./node_modules/.bin/vp run check apps/server/src apps/web/src apps/desktop/src apps/mobile/src packages/shared/src packages/client-runtime/src packages/contracts/src
 node scripts/i18n-check.ts apps/web
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
+./node_modules/.bin/vp test run scripts/lib/public-config.test.ts apps/web/src/lib/backgroundActivityReporter.test.ts packages/shared/src/cliRelease.test.ts
 ```
 
 If a check reports formatting, run `./node_modules/.bin/vp fmt <files-it-listed>` and re-run.
