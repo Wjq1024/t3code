@@ -54,7 +54,10 @@ Reference approach that satisfies the gates:
   `ProviderDimensions.ts` only as pure compile/type helpers where callers need them; never call
   a network client or analytics service from them.
 - Delete `packages/shared/src/telemetryId.ts` and its test, and remove the `./telemetryId` export
-  from `packages/shared/package.json`; no source should reference it anymore.
+  from `packages/shared/package.json`; no source should reference it anymore. Relay push routing
+  (`infra/relay/src/agentActivity/fcmPayloads.ts`) still needs the same recipient hash for its
+  `user_hash` FCM payload: compute SHA-256 locally there (for example with `@noble/hashes/sha2`
+  and `effect/encoding/Hex`) instead of importing the removed telemetry module.
 
 ### 2. Telemetry UI and web client collection are removed
 
@@ -173,6 +176,10 @@ Reference approach that satisfies the gates:
   `orchestrationProtocol`, `frameParts` and `ackWindow`).
 - `apps/mobile-nitro/src/features/settings/AboutScreens.tsx`: remove the no-op "Send
   connection traces" diagnostics toggle and its unused preferences import.
+- `packages/shared/src/otelEnvironment.ts`: remove the unused `resolveTelemetryStatus` and
+  `isRelayTracingEnabled` helpers (and their CI/env-only constants/imports) and their obsolete
+  describe blocks from `packages/shared/src/otelEnvironment.test.ts`; user-configured OTLP
+  loading/export (`load`, `resolveSignalEndpoint`, `OtelSignal`) must remain intact.
 - `packages/contracts/src/settings.ts`: set `DEFAULT_TELEMETRY_TIER = "off"`.
 - `apps/server/src/environment/ServerEnvironment.ts`: set `telemetryTiers: false`.
 - `apps/server/src/policy/policyTemplates.ts`: make the Telemetry policy help text say the
@@ -227,7 +234,13 @@ releases, never upstream `pingdotgg/t3code`:
   paragraph in `docs/user/faq.md`, the telemetry link in `docs/user/README.md`, and the
   `telemetry` policy note in `docs/user/managed-policy.md`. Do not leave `ingest.t3.codes`,
   `anonymous-id`, `PostHog`, `api.axiom.co` or Off/Minimal/Full level claims in
-  `docs/user/telemetry.md`.
+  `docs/user/telemetry.md`. Clarify that T3's local agent feedback is not uploaded while the
+  explicit Codex provider `/feedback` slash command sends to OpenAI when invoked.
+- Root `README.md`, `docs/user/install.md`, `docs/user/cli.md` and
+  `apps/marketing/src/pages/[...locale]/download.astro`: replace upstream `t3.codes`
+  installer/download links, upstream package-manager install commands and upstream `npx t3@`
+  guidance with the fork's raw trulyopen install scripts or GitHub Releases links. Do not leave
+  `t3.codes/install`, `t3.codes/download`, `pingdotgg/t3code` or `npx t3@` in those four files.
 
 The workflow publishes fork releases under the same `vX.Y.Z` tag as upstream, so version-based
 archive URLs (`/releases/download/vX.Y.Z/t3-X.Y.Z-<platform>.tar.gz` plus `SHA256SUMS`) resolve
@@ -249,16 +262,20 @@ no HTTP fetch) to expect the fork behavior.
 
 ### 7. Translations and formatting
 
-User-facing copy removals must update the web catalogs. Do not leave stale keys. If you add or
-change English copy, update every locale:
+User-facing copy removals must update the affected catalogs in `apps/web`, `apps/mobile` and
+`apps/desktop`. Do not leave stale keys. If you add or change English copy, update every locale:
 
 ```bash
 cd apps/web
 ../../node_modules/.bin/vp run i18n:generate
 ../../node_modules/.bin/vp fmt src/i18n/translations
+cd ../mobile
+../../node_modules/.bin/vp run i18n:generate
+../../node_modules/.bin/vp fmt src/i18n/translations
 ```
 
-Then translate any new/changed keys in every `apps/web/src/i18n/translations/*.json` file.
+Then translate any new/changed keys in every `apps/*/src/i18n/translations/*.json` file.
+`verify-repo.sh` runs `node scripts/i18n-check.ts apps/web apps/mobile apps/desktop`.
 Do not use `vp fmt` on the whole repo; only format the files you changed (or let the workflow's
 format check tell you which files need it).
 
@@ -266,8 +283,10 @@ format check tell you which files need it).
 
 - Never edit `.github/trulyopen/**`, `.github/workflows/**` or `.repos/**`.
 - Never edit `.env.example`, the root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-  or scripts outside this exact allowlist: `scripts/lib/public-config*.ts`,
-  `scripts/build-desktop-artifact*.ts`, `scripts/install.{sh,ps1,test.ts}`,
+  `.repos/**`, or scripts outside this exact allowlist:
+  `scripts/lib/public-config.ts`, `scripts/lib/public-config.test.ts`,
+  `scripts/build-desktop-artifact.ts`, `scripts/build-desktop-artifact.test.ts`,
+  `scripts/install.sh`, `scripts/install.ps1`, `scripts/install.test.ts`,
   `scripts/npm-launcher/t3.mjs`, `scripts/aur-release.test.ts`.
 - Never add network calls, analytics endpoints, publish config, or weaken verification.
 - Keep the diff scoped to the items above; do not reformat unrelated files or rewrite docs.
@@ -287,8 +306,8 @@ If the script path is unavailable, run the same steps manually:
 
 ```bash
 node "$TRULYOPEN_VERIFY_SCRIPT" --root .
-./node_modules/.bin/vp run check apps/server/src apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src packages/shared/src packages/client-runtime/src packages/contracts/src scripts apps/server/vite.config.ts apps/web/vite.config.ts
-node scripts/i18n-check.ts apps/web
+./node_modules/.bin/vp run check apps/server/src apps/server/testkit apps/server/stories apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src packages/shared/src packages/client-runtime/src packages/client-runtime/stories packages/client-runtime/testkit packages/contracts/src infra/relay/src scripts apps/server/vite.config.ts apps/web/vite.config.ts apps/desktop/vite.config.ts
+node scripts/i18n-check.ts apps/web apps/mobile apps/desktop
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
 PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
@@ -301,12 +320,18 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   apps/web/src/lib/backgroundActivityReporter.test.ts \
   apps/web/src/lib/bootError.test.ts \
   packages/shared/src/cliRelease.test.ts \
+  packages/shared/src/otelEnvironment.test.ts \
   packages/client-runtime/src/authorization/remote.test.ts \
   apps/server/src/cli/update.test.ts \
+  apps/server/src/cloud/publicConfig.test.ts \
   apps/server/src/cloud/servicePreflight.test.ts \
   apps/server/src/provider/ModelManifest.test.ts \
   apps/server/src/serverSettings.test.ts \
   apps/server/src/policy/policyTemplates.test.ts \
+  apps/web/src/state/server.test.ts \
+  apps/web/src/cloud/publicConfig.test.ts \
+  apps/desktop/src/ipc/methods/window.test.ts \
+  apps/desktop/src/app/DesktopStartupRecovery.test.ts \
   apps/desktop/src/updates/DesktopUpdates.test.ts \
   apps/mobile/app.config.test.ts \
   apps/mobile/src/features/settings/environment-maintenance.test.ts \

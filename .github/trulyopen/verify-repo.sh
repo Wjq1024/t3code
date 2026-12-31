@@ -10,17 +10,23 @@ cd "$repo_root"
 node "$verify_script" --root .
 ./node_modules/.bin/vp run check \
   apps/server/src \
+  apps/server/testkit \
+  apps/server/stories \
   apps/web/src \
   apps/desktop/src \
   apps/mobile/src \
   apps/mobile-nitro/src \
   packages/shared/src \
   packages/client-runtime/src \
+  packages/client-runtime/stories \
+  packages/client-runtime/testkit \
   packages/contracts/src \
+  infra/relay/src \
   scripts \
   apps/server/vite.config.ts \
-  apps/web/vite.config.ts
-node scripts/i18n-check.ts apps/web
+  apps/web/vite.config.ts \
+  apps/desktop/vite.config.ts
+node scripts/i18n-check.ts apps/web apps/mobile apps/desktop
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
 PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
@@ -33,12 +39,18 @@ PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   apps/web/src/lib/backgroundActivityReporter.test.ts \
   apps/web/src/lib/bootError.test.ts \
   packages/shared/src/cliRelease.test.ts \
+  packages/shared/src/otelEnvironment.test.ts \
   packages/client-runtime/src/authorization/remote.test.ts \
   apps/server/src/cli/update.test.ts \
+  apps/server/src/cloud/publicConfig.test.ts \
   apps/server/src/cloud/servicePreflight.test.ts \
   apps/server/src/provider/ModelManifest.test.ts \
   apps/server/src/serverSettings.test.ts \
   apps/server/src/policy/policyTemplates.test.ts \
+  apps/web/src/state/server.test.ts \
+  apps/web/src/cloud/publicConfig.test.ts \
+  apps/desktop/src/ipc/methods/window.test.ts \
+  apps/desktop/src/app/DesktopStartupRecovery.test.ts \
   apps/desktop/src/updates/DesktopUpdates.test.ts \
   apps/mobile/app.config.test.ts \
   apps/mobile/src/features/settings/environment-maintenance.test.ts \

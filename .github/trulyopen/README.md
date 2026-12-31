@@ -12,14 +12,21 @@ release pipeline:
    auto-updates, and updates the i18n catalogs. Deterministic gates in
    `.github/trulyopen/verify.mjs`, package type checks, i18n, knip, formatting and focused tests
    (`.github/trulyopen/verify-repo.sh`) must pass; a failed verification triggers one automated
-   repair attempt. Protected paths (`.github/**`, `.env.example`, root manifests, verification
-   scripts) cannot be modified by the agent.
-4. The verified source is pushed to the `trulyopen` branch, built for Windows (x64/arm64),
-   macOS (arm64/x64) and Linux (x64/arm64) via the existing reusable
-   `.github/workflows/release-desktop.yml`, and published as a GitHub Release tagged `vX.Y.Z`
-   (the release title marks `(trulyopen)`). Reusing the upstream tag keeps built-in CLI, server
-   and SSH update/download URLs (`/releases/download/vX.Y.Z/...`) resolving to this fork's
-   telemetry-free archives.
+   repair attempt. The agent job has `contents: read`, strips project OpenCode/instructions files,
+   uses a captured trusted toolchain/PATH for secret-bearing steps, and enforces an exact
+   protected-path allowlist after a null-safe, no-rename diff check.
+4. A separate `verify_candidate` job re-runs the full verification suite on a clean checkout in a
+   fresh runner (no secrets) for the committed candidate. Only after that passes does
+   `push_source` push the verified commit from a clean repository with no hooks and an askpass
+   credential helper. Builds then produce Windows (x64/arm64), macOS (arm64/x64) and Linux
+   (x64/arm64) desktop artifacts plus CLI archives via `.github/workflows/release-desktop.yml`.
+5. `publish` validates the exact expected asset set, scans extracted CLI archives for forbidden
+   telemetry strings, verifies `SHA256SUMS` and uploaded asset size/digest/state, explicitly
+   creates/retargets the `vX.Y.Z` tag at the verified source before creating the draft (drafts do
+   not create git tags), stages `force` replacements under a temporary draft tag before deleting
+   the old release, and verifies the final tag/release. Reusing the upstream tag keeps built-in
+   CLI, server and SSH update/download URLs (`/releases/download/vX.Y.Z/...`) resolving to this
+   fork's telemetry-free archives.
 
 ## Required repository configuration
 
@@ -61,11 +68,12 @@ jobs fetch source and release assets without credentials.
 ## Failure handling
 
 If the agent, verification or any build fails, `notify_failure` opens (or comments on) an issue
-titled `trulyopen release failed: vX.Y.Z`. Scheduled runs skip that tag while the issue is open
-to avoid repeated agent/API spend; fix the problem, close the issue, and dispatch manually
-(`force: true` if a published release already exists). A leftover draft release from a partial
-publish is replaced automatically on the next attempt. A successful publish closes the matching
-issue.
+titled `trulyopen release failed: vX.Y.Z` (or `resolve` if resolution fails). Scheduled runs skip
+that tag while the issue is open to avoid repeated agent/API spend; fix the problem, close the
+issue, and dispatch manually (`force: true` if a published release already exists). A leftover
+draft release from a partial publish is deleted and replaced automatically on the next attempt;
+a `force` replacement uploads and verifies its staged draft before deleting the old published
+release. A successful publish closes the matching issue.
 
 ## Notes
 
@@ -76,12 +84,21 @@ issue.
   stops on inactivity.
 - The upstream tag is built with `release_channel: preview` to skip upstream signing
   requirements; macOS and Windows installers are therefore unsigned and carry no updater feed.
-  Desktop auto-updates are hard-disabled by the de-telemetry patch; CLI/server/SSH updates and
-  installers resolve from this fork's `vX.Y.Z` releases via
-  `CLI_RELEASE_REPOSITORY = "Wjq1024/t3code"`. Before publishing, the workflow retargets the
-  fork's `vX.Y.Z` tag to the verified source commit (fork clones inherit upstream tags).
+  Desktop auto-updates are hard-disabled in production (only the explicit local
+  `T3CODE_DESKTOP_MOCK_UPDATES` test harness exception can enable the mock server);
+  CLI/server/SSH updates and installers resolve from this fork's `vX.Y.Z` releases via
+  `CLI_RELEASE_REPOSITORY = "Wjq1024/t3code"`. Before publishing, the workflow explicitly creates
+  or retargets the fork's `vX.Y.Z` tag to the verified source commit (fork clones inherit
+  upstream tags).
 - T3 Connect / relay login is kept working by reading the public Clerk/relay identifiers from the
   upstream `.env.example` at build time.
-- Update version discovery (`server.getNpmRelease` / “Update everything” / track switching) reads
-  the fork's GitHub Releases index instead of the upstream npm `t3` package. The RPC and
+- Update version discovery (`server.getNpmRelease` / “Update everything” / track switching)
+  reads the fork's GitHub Releases index instead of the upstream npm `t3` package. The fork
+  publishes stable release versions only: `databaseMigration` metadata is intentionally not
+  returned, nightly lookups return nothing, and cross-track (Stable↔Nightly) switches are
+  conservatively blocked; same-track server updates still work. The RPC and
   `npmReleaseLookup` capability names are kept for wire compatibility.
+- Security boundary: only the `prepare` agent steps receive `TRULYOPEN_AGENT_API_KEY`; verification
+  and repair verification run with no secret, and agent logs are not uploaded as artifacts. The
+  fresh `verify_candidate` job and clean `push_source` job run no untrusted agent code. Build jobs
+  receive no signing secrets (`release-desktop.yml` is called without `secrets:`).

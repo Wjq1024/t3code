@@ -122,7 +122,10 @@ jobs:
           echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
 
           if [[ "${EVENT_NAME}" == "schedule" ]]; then
-            failure_issue="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"trulyopen release failed: ${tag}\" in:title" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+            if ! failure_issue="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"trulyopen release failed: ${tag}\" in:title" --json number --jq '.[0].number // empty')"; then
+              echo "::error::Could not check open failure issues for ${tag}; refusing to run the agent."
+              exit 1
+            fi
             if [[ -n "$failure_issue" ]]; then
               echo "::notice::Skipping scheduled run while failure issue #${failure_issue} is open for ${tag}. Close it or dispatch manually."
               echo "skip_reason=open-failure-issue" >> "$GITHUB_OUTPUT"
@@ -168,9 +171,10 @@ jobs:
     timeout-minutes: 180
     permissions:
       actions: read
-      contents: write
+      contents: read
     outputs:
       source_sha: ${{ steps.finalize.outputs.source_sha }}
+      candidate: ${{ steps.finalize.outputs.candidate }}
     steps:
       - name: Checkout automation files
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -196,8 +200,6 @@ jobs:
           echo "verify=$(sha256sum "$RUNNER_TEMP/trulyopen/verify.mjs" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           echo "verify_repo=$(sha256sum "$RUNNER_TEMP/trulyopen/verify-repo.sh" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           echo "spec=$(sha256sum "$RUNNER_TEMP/trulyopen/DE-TELEMETRY.md" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-          echo "TRULYOPEN_VERIFY_SCRIPT=$RUNNER_TEMP/trulyopen/verify.mjs" >> "$GITHUB_ENV"
-          echo "TRULYOPEN_VERIFY_REPO_SCRIPT=$RUNNER_TEMP/trulyopen/verify-repo.sh" >> "$GITHUB_ENV"
 
       - id: checkout_agent
         name: Checkout upstream release for agent
@@ -209,11 +211,11 @@ jobs:
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0
           git init .
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          git -c core.hooksPath=/dev/null remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c core.hooksPath=/dev/null remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
           git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}"
-          git sparse-checkout set --no-cone '/*' '!/.repos/'
-          git -c checkout.workers=0 checkout -B trulyopen FETCH_HEAD
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/.opencode/' '!/.agents/' '!/.claude/' '!/opencode.json' '!/opencode.jsonc' '!/AGENTS.md' '!/CLAUDE.md' '!**/.opencode/' '!**/.agents/' '!**/.claude/' '!**/opencode.json' '!**/opencode.jsonc' '!**/AGENTS.md' '!**/CLAUDE.md'
+          git -c core.hooksPath=/dev/null checkout -B trulyopen FETCH_HEAD
           git branch -f base HEAD
           git config user.name "trulyopen-agent"
           git config user.email "${GITHUB_REPOSITORY}@users.noreply.github.com"
@@ -231,10 +233,10 @@ jobs:
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
-          git fetch --no-tags --depth=50 origin "${SOURCE_REF}"
-          source_sha="$(git rev-parse FETCH_HEAD)"
+          git fetch --no-tags origin "${SOURCE_REF}"
+          source_sha="$(git rev-parse "FETCH_HEAD^{commit}")"
           git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}"
-          upstream_sha="$(git rev-parse FETCH_HEAD)"
+          upstream_sha="$(git rev-parse "FETCH_HEAD^{commit}")"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout -B trulyopen "${source_sha}"
           git branch -f base "${source_sha}"
@@ -243,29 +245,70 @@ jobs:
             exit 1
           fi
 
-      - name: Setup dependencies
+      - name: Setup trusted toolchain
+        if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
 
       - name: Install OpenCode CLI
         if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
         shell: bash
         run: npm install -g @opencode/cli@2.7.0
 
-      - name: Configure agent provider
+      - id: toolchain
+        name: Capture trusted tool paths
+        if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          opencode_bin="$(command -v opencode)"
+          node_bin="$(command -v node)"
+          [[ -x "$opencode_bin" && -x "$node_bin" ]]
+          trusted_path="$(dirname "$node_bin"):$(dirname "$opencode_bin"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          printf 'opencode_bin=%s\n' "$opencode_bin" >> "$GITHUB_OUTPUT"
+          printf 'path=%s\n' "$trusted_path" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Sanitize agent project configuration
+        if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .opencode .agents .claude opencode.json opencode.jsonc AGENTS.md CLAUDE.md
+          rm -rf "$HOME/.config/opencode" "$HOME/.opencode" "$HOME/.agents" "$HOME/.claude"
+          rm -f "$HOME/opencode.json" "$HOME/opencode.jsonc" "$HOME/AGENTS.md" "$HOME/CLAUDE.md"
+          while IFS= read -r -d '' path; do
+            case "$(basename "$path")" in
+              opencode.json|opencode.jsonc|AGENTS.md|CLAUDE.md) rm -f -- "$path" ;;
+            esac
+            case "/$path/" in
+              */.opencode/*|*/.agents/*|*/.claude/*) rm -f -- "$path" ;;
+            esac
+          done < <(git ls-files --others --exclude-standard -z)
+
+      - id: configure
+        name: Configure agent provider
         if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
         shell: bash
         env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          XDG_CONFIG_HOME: ${{ runner.temp }}/trulyopen/agent-config
           AGENT_PROTOCOL: ${{ vars.TRULYOPEN_AGENT_PROTOCOL || 'anthropic' }}
           AGENT_VARIANT: ${{ inputs.variant || vars.TRULYOPEN_AGENT_VARIANT || '' }}
           AGENT_BASE_URL: ${{ vars.TRULYOPEN_AGENT_BASE_URL }}
           AGENT_MODEL: ${{ inputs.model || vars.TRULYOPEN_AGENT_MODEL }}
-          AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
         run: |
           set -euo pipefail
           missing=()
           [[ -n "${AGENT_BASE_URL}" ]] || missing+=(vars.TRULYOPEN_AGENT_BASE_URL)
           [[ -n "${AGENT_MODEL}" ]] || missing+=(vars.TRULYOPEN_AGENT_MODEL)
-          [[ -n "${AGENT_API_KEY}" ]] || missing+=(secrets.TRULYOPEN_AGENT_API_KEY)
           if (( ${#missing[@]} > 0 )); then
             echo "::error::Missing agent configuration: ${missing[*]}. See .github/trulyopen/README.md."
             exit 1
@@ -305,7 +348,9 @@ jobs:
               exit 1
               ;;
           esac
-          mkdir -p "$HOME/.config/opencode"
+          config_dir="${XDG_CONFIG_HOME}/opencode"
+          rm -rf "${XDG_CONFIG_HOME}"
+          mkdir -p "${config_dir}"
           jq -n \
             --arg baseUrl "${AGENT_BASE_URL}" \
             --arg model "${AGENT_MODEL}" \
@@ -353,8 +398,8 @@ jobs:
                   }
                 }
               }
-            }' > "$HOME/.config/opencode/opencode.json"
-          echo "TRULYOPEN_AGENT_MODEL_ID=${model_id}" >> "$GITHUB_ENV"
+            }' > "${config_dir}/opencode.json"
+          printf 'model_id=%s\n' "$model_id" >> "$GITHUB_OUTPUT"
           echo "Agent protocol: ${AGENT_PROTOCOL} (${agent_package}); model: ${AGENT_MODEL}; variant: ${AGENT_VARIANT:-default}"
 
       - name: Preflight agent model
@@ -362,32 +407,50 @@ jobs:
         shell: bash
         timeout-minutes: 5
         env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          XDG_CONFIG_HOME: ${{ runner.temp }}/trulyopen/agent-config
           TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
+          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}
+          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}
         run: |
           set -euo pipefail
           export OPENCODE_DISABLE_FREE_MODELS=1
-          opencode run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "Reply with exactly: OK" 2>&1 | tee "$RUNNER_TEMP/trulyopen/preflight.log"
+          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG
+          [[ -n "${TRULYOPEN_AGENT_API_KEY:-}" ]] || { echo "::error::Missing secrets.TRULYOPEN_AGENT_API_KEY. See .github/trulyopen/README.md."; exit 1; }
+          "$OPENCODE_BIN" run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "Reply with exactly: OK"
 
       - name: Run de-telemetry agent
         if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
         shell: bash
         timeout-minutes: 100
         env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          XDG_CONFIG_HOME: ${{ runner.temp }}/trulyopen/agent-config
           TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
+          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}
+          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}
           UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
         run: |
           set -euo pipefail
           export OPENCODE_DISABLE_FREE_MODELS=1
-          prompt="$RUNNER_TEMP/trulyopen/prompt.md"
+          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG
+          prompt="$AUTOMATION_DIR/prompt.md"
           cat > "$prompt" <<'PROMPT'
           You are the trulyopen release agent working in a clean checkout of an official stable
           T3 Code release. Your job is to remove telemetry, outbound reporting and auto-updates
           from this checkout as specified in the task document, and make every required check pass.
 
           The task specification is at:
-            $RUNNER_TEMP/trulyopen/DE-TELEMETRY.md
+            $AUTOMATION_DIR/DE-TELEMETRY.md
           The deterministic privacy verification script is at:
-            $RUNNER_TEMP/trulyopen/verify.mjs
+            $AUTOMATION_DIR/verify.mjs
 
           Read the task specification first. The repository's own AGENTS.md and contributor
           rules describe how to contribute to upstream T3 Code; they do NOT apply to this
@@ -395,112 +458,198 @@ jobs:
 
           Work autonomously in the current directory. Before finishing, run and pass the full
           verification suite:
-            bash "$RUNNER_TEMP/trulyopen/verify-repo.sh" . "$RUNNER_TEMP/trulyopen/verify.mjs"
+            bash "$AUTOMATION_DIR/verify-repo.sh" . "$AUTOMATION_DIR/verify.mjs"
           It runs verify.mjs, package type checks, i18n, knip, formatting and focused tests.
 
           Rules:
           - Conventions in the task specification override upstream contributor instructions.
-          - Never edit .github/**, .env.example, the root package.json, pnpm-lock.yaml, or
-            scripts outside scripts/lib/public-config*.ts, scripts/build-desktop-artifact*.ts,
-            scripts/install.{sh,ps1,test.ts}, scripts/npm-launcher/t3.mjs and
-            scripts/aur-release.test.ts.
+          - Never edit .github/**, .env.example, the root package.json, pnpm-lock.yaml,
+            pnpm-workspace.yaml, .repos/**, or scripts outside the exact allowlist:
+            scripts/lib/public-config.ts, scripts/lib/public-config.test.ts,
+            scripts/build-desktop-artifact.ts, scripts/build-desktop-artifact.test.ts,
+            scripts/install.sh, scripts/install.ps1, scripts/install.test.ts,
+            scripts/npm-launcher/t3.mjs, scripts/aur-release.test.ts.
           - Do not commit, push, amend, or change git history; leave your edits in the working tree.
           - Do not ask questions; make reasonable decisions and finish the task.
           When done, reply with a short summary of the changes and verification results.
           PROMPT
-          # Expand the environment paths in the prompt now that the here-doc is written.
-          sed -i "s|\$RUNNER_TEMP/trulyopen|${RUNNER_TEMP}/trulyopen|g" "$prompt"
-          export TRULYOPEN_VERIFY_SCRIPT="${RUNNER_TEMP}/trulyopen/verify.mjs"
-          export TRULYOPEN_VERIFY_REPO_SCRIPT="${RUNNER_TEMP}/trulyopen/verify-repo.sh"
-          opencode run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "$(cat "$prompt")" 2>&1 | tee "$RUNNER_TEMP/trulyopen/agent.log"
+          sed -i "s|\$AUTOMATION_DIR|${AUTOMATION_DIR}|g" "$prompt"
+          export TRULYOPEN_VERIFY_SCRIPT="${AUTOMATION_DIR}/verify.mjs"
+          export TRULYOPEN_VERIFY_REPO_SCRIPT="${AUTOMATION_DIR}/verify-repo.sh"
+          "$OPENCODE_BIN" run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "$(cat "$prompt")"
 
-      - name: Verify, repair if needed, and commit
+      - id: verify_initial
+        name: Verify agent changes (clean environment, no secret)
         if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
         shell: bash
-        timeout-minutes: 45
+        timeout-minutes: 30
         env:
-          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
+          PATH: ${{ steps.toolchain.outputs.path }}:${{ github.workspace }}/node_modules/.bin
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
           UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
           BASE_SHA: ${{ steps.checkout_agent.outputs.base_sha }}
           EXPECTED_VERIFY_SHA: ${{ steps.automation_hash.outputs.verify }}
           EXPECTED_VERIFY_REPO_SHA: ${{ steps.automation_hash.outputs.verify_repo }}
           EXPECTED_SPEC_SHA: ${{ steps.automation_hash.outputs.spec }}
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
         run: |
           set -euo pipefail
-          export OPENCODE_DISABLE_FREE_MODELS=1
           check_automation_unchanged() {
             local actual
-            actual="$(sha256sum "$RUNNER_TEMP/trulyopen/verify.mjs" | awk '{print $1}')"
+            actual="$(sha256sum "$AUTOMATION_DIR/verify.mjs" | awk '{print $1}')"
             [[ "$actual" == "${EXPECTED_VERIFY_SHA}" ]] || { echo "::error::verify.mjs was modified during the run."; return 1; }
-            actual="$(sha256sum "$RUNNER_TEMP/trulyopen/verify-repo.sh" | awk '{print $1}')"
+            actual="$(sha256sum "$AUTOMATION_DIR/verify-repo.sh" | awk '{print $1}')"
             [[ "$actual" == "${EXPECTED_VERIFY_REPO_SHA}" ]] || { echo "::error::verify-repo.sh was modified during the run."; return 1; }
-            actual="$(sha256sum "$RUNNER_TEMP/trulyopen/DE-TELEMETRY.md" | awk '{print $1}')"
+            actual="$(sha256sum "$AUTOMATION_DIR/DE-TELEMETRY.md" | awk '{print $1}')"
             [[ "$actual" == "${EXPECTED_SPEC_SHA}" ]] || { echo "::error::DE-TELEMETRY.md was modified during the run."; return 1; }
-          }
-          verify() {
-            bash "$RUNNER_TEMP/trulyopen/verify-repo.sh" . "$RUNNER_TEMP/trulyopen/verify.mjs" || return 1
           }
           check_automation_unchanged
           if [[ "$(git rev-parse HEAD)" != "${BASE_SHA}" ]]; then
             echo "::error::The agent changed git history (HEAD is no longer ${BASE_SHA})."
             exit 1
           fi
-          if ! verify > "$RUNNER_TEMP/trulyopen/verify.log" 2>&1; then
+          git add -A
+          verify_ok=true
+          if ! bash "$AUTOMATION_DIR/verify-repo.sh" . "$AUTOMATION_DIR/verify.mjs" > "$AUTOMATION_DIR/verify.log" 2>&1; then
+            verify_ok=false
+          fi
+          if ! git diff --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+            echo "::error::Verification modified the working tree; refusing to continue."
+            git status --short
+            exit 1
+          fi
+          if [[ "${verify_ok}" == "true" ]]; then
+            echo "needs_repair=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs_repair=true" >> "$GITHUB_OUTPUT"
             echo "::warning::Verification failed after the first agent run; asking the agent to repair."
-            cat "$RUNNER_TEMP/trulyopen/verify.log"
-            repair="$RUNNER_TEMP/trulyopen/repair.md"
-            {
-              echo "Your changes failed the required verification. Fix every failure below while keeping all requirements in $RUNNER_TEMP/trulyopen/DE-TELEMETRY.md satisfied. Do not edit .github/**, .env.example, the root package.json, pnpm-lock.yaml, or scripts outside scripts/lib/public-config*.ts, scripts/build-desktop-artifact*.ts, scripts/install.{sh,ps1,test.ts}, scripts/npm-launcher/t3.mjs and scripts/aur-release.test.ts. Do not commit or push."
-              echo
-              echo '```'
-              tail -c 30000 "$RUNNER_TEMP/trulyopen/verify.log"
-              echo '```'
-            } > "$repair"
-            opencode run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "$(cat "$repair")" 2>&1 | tee -a "$RUNNER_TEMP/trulyopen/agent.log"
-            check_automation_unchanged
-            if [[ "$(git rev-parse HEAD)" != "${BASE_SHA}" ]]; then
-              echo "::error::The agent changed git history (HEAD is no longer ${BASE_SHA})."
-              exit 1
-            fi
-            verify
+            cat "$AUTOMATION_DIR/verify.log"
+          fi
+
+      - name: Repair agent changes
+        if: steps.verify_initial.outputs.needs_repair == 'true'
+        shell: bash
+        timeout-minutes: 45
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          XDG_CONFIG_HOME: ${{ runner.temp }}/trulyopen/agent-config
+          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
+          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}
+          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
+          EXPECTED_VERIFY_SHA: ${{ steps.automation_hash.outputs.verify }}
+          EXPECTED_VERIFY_REPO_SHA: ${{ steps.automation_hash.outputs.verify_repo }}
+          EXPECTED_SPEC_SHA: ${{ steps.automation_hash.outputs.spec }}
+        run: |
+          set -euo pipefail
+          export OPENCODE_DISABLE_FREE_MODELS=1
+          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG
+          actual="$(sha256sum "$AUTOMATION_DIR/verify.mjs" | awk '{print $1}')"
+          [[ "$actual" == "${EXPECTED_VERIFY_SHA}" ]] || { echo "::error::verify.mjs was modified during the run."; exit 1; }
+          actual="$(sha256sum "$AUTOMATION_DIR/verify-repo.sh" | awk '{print $1}')"
+          [[ "$actual" == "${EXPECTED_VERIFY_REPO_SHA}" ]] || { echo "::error::verify-repo.sh was modified during the run."; exit 1; }
+          actual="$(sha256sum "$AUTOMATION_DIR/DE-TELEMETRY.md" | awk '{print $1}')"
+          [[ "$actual" == "${EXPECTED_SPEC_SHA}" ]] || { echo "::error::DE-TELEMETRY.md was modified during the run."; exit 1; }
+          repair="$AUTOMATION_DIR/repair.md"
+          {
+            echo "Your changes failed the required verification. Fix every failure below while keeping all requirements in $AUTOMATION_DIR/DE-TELEMETRY.md satisfied. Do not edit .github/**, .env.example, the root package.json, pnpm-lock.yaml, pnpm-workspace.yaml, .repos/**, or scripts outside the exact allowlist: scripts/lib/public-config.ts, scripts/lib/public-config.test.ts, scripts/build-desktop-artifact.ts, scripts/build-desktop-artifact.test.ts, scripts/install.sh, scripts/install.ps1, scripts/install.test.ts, scripts/npm-launcher/t3.mjs, scripts/aur-release.test.ts. Do not commit or push."
+            echo
+            echo '```'
+            tail -c 30000 "$AUTOMATION_DIR/verify.log"
+            echo '```'
+          } > "$repair"
+          "$OPENCODE_BIN" run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "$(cat "$repair")"
+
+      - name: Verify repaired agent changes (clean environment, no secret)
+        if: steps.verify_initial.outputs.needs_repair == 'true'
+        shell: bash
+        timeout-minutes: 30
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}:${{ github.workspace }}/node_modules/.bin
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          BASE_SHA: ${{ steps.checkout_agent.outputs.base_sha }}
+          EXPECTED_VERIFY_SHA: ${{ steps.automation_hash.outputs.verify }}
+          EXPECTED_VERIFY_REPO_SHA: ${{ steps.automation_hash.outputs.verify_repo }}
+          EXPECTED_SPEC_SHA: ${{ steps.automation_hash.outputs.spec }}
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
+        run: |
+          set -euo pipefail
+          actual="$(sha256sum "$AUTOMATION_DIR/verify.mjs" | awk '{print $1}')"
+          [[ "$actual" == "${EXPECTED_VERIFY_SHA}" ]] || { echo "::error::verify.mjs was modified during the run."; exit 1; }
+          actual="$(sha256sum "$AUTOMATION_DIR/verify-repo.sh" | awk '{print $1}')"
+          [[ "$actual" == "${EXPECTED_VERIFY_REPO_SHA}" ]] || { echo "::error::verify-repo.sh was modified during the run."; exit 1; }
+          actual="$(sha256sum "$AUTOMATION_DIR/DE-TELEMETRY.md" | awk '{print $1}')"
+          [[ "$actual" == "${EXPECTED_SPEC_SHA}" ]] || { echo "::error::DE-TELEMETRY.md was modified during the run."; exit 1; }
+          if [[ "$(git rev-parse HEAD)" != "${BASE_SHA}" ]]; then
+            echo "::error::The agent changed git history (HEAD is no longer ${BASE_SHA})."
+            exit 1
+          fi
+          git add -A
+          bash "$AUTOMATION_DIR/verify-repo.sh" . "$AUTOMATION_DIR/verify.mjs"
+          if ! git diff --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+            echo "::error::Verification modified the working tree; refusing to continue."
+            git status --short
+            exit 1
+          fi
+
+      - id: commit_candidate
+        name: Enforce protected paths and commit candidate
+        if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
+        shell: bash
+        env:
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          BASE_SHA: ${{ steps.checkout_agent.outputs.base_sha }}
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "${BASE_SHA}" ]]; then
+            echo "::error::The agent changed git history (HEAD is no longer ${BASE_SHA})."
+            exit 1
+          fi
+          # Reject assume-unchanged / skip-worktree flags that hide tracked changes.
+          if git ls-files -v | awk '$1 ~ /^[a-z]/ {print; bad=1} END {exit bad}'; then
+            :
+          else
+            echo "::error::Tracked files have hidden index flags (assume-unchanged/skip-worktree)."
+            exit 1
           fi
           if [[ -z "$(git status --porcelain)" ]]; then
             echo "::error::The agent made no changes to the checkout."
             exit 1
           fi
           git add -A
-          changed="$(git diff --cached --name-only)"
           allowed_scripts='^scripts/(lib/public-config(\.test)?\.ts|build-desktop-artifact(\.test)?\.ts|install\.(sh|ps1|test\.ts)|npm-launcher/t3\.mjs|aur-release\.test\.ts)$'
-          forbidden="$(printf '%s\n' "$changed" | grep -vE "$allowed_scripts" | grep -E '^(\.github/|\.env\.example$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|scripts/|\.repos/)' || true)"
-          if [[ -n "$forbidden" ]]; then
+          forbidden=()
+          while IFS= read -r -d '' path; do
+            if [[ "$path" =~ ^(\.github/|\.env\.example$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|scripts/|\.repos/) ]] && [[ ! "$path" =~ $allowed_scripts ]]; then
+              forbidden+=("$path")
+            fi
+          done < <(git diff --cached --no-renames --name-only -z)
+          if (( ${#forbidden[@]} > 0 )); then
             echo "::error::The agent modified protected paths:"
-            printf '%s\n' "$forbidden"
+            printf '  %q\n' "${forbidden[@]}"
             exit 1
           fi
-          git commit -m "chore(trulyopen): remove telemetry for ${UPSTREAM_TAG}"
+          git -c core.hooksPath=/dev/null commit -m "chore(trulyopen): remove telemetry for ${UPSTREAM_TAG}"
+          git -c core.hooksPath=/dev/null bundle create "$AUTOMATION_DIR/candidate.bundle" "${BASE_SHA}..HEAD"
 
-      - name: Verify existing source ref
-        if: needs.resolve.outputs.skip_agent == 'true' || needs.resolve.outputs.reuse_sha != ''
-        shell: bash
-        run: bash "$RUNNER_TEMP/trulyopen/verify-repo.sh" . "$RUNNER_TEMP/trulyopen/verify.mjs"
-
-      - name: Push trulyopen branch
+      - name: Upload candidate commit bundle
         if: needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/trulyopen" --force
-
-      - name: Upload agent logs
-        if: always() && needs.resolve.outputs.skip_agent != 'true' && needs.resolve.outputs.reuse_sha == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trulyopen-agent-logs
-          path: ${{ runner.temp }}/trulyopen/*.log
-          if-no-files-found: ignore
-          retention-days: 7
+          name: trulyopen-candidate
+          path: ${{ runner.temp }}/trulyopen/candidate.bundle
+          if-no-files-found: error
+          retention-days: 1
 
       - id: finalize
         name: Record source commit
@@ -514,6 +663,8 @@ jobs:
           sha="$(git rev-parse HEAD)"
           echo "source_sha=${sha}" >> "$GITHUB_OUTPUT"
           if [[ "${SKIP_AGENT}" == "true" ]]; then mode="existing ref"; elif [[ -n "${REUSE_SHA}" ]]; then mode="reused verified commit"; else mode="agent"; fi
+          if [[ "${mode}" == "agent" ]]; then candidate="true"; else candidate="false"; fi
+          echo "candidate=${candidate}" >> "$GITHUB_OUTPUT"
           {
             echo "### TrulyOpen source"
             echo
@@ -522,10 +673,145 @@ jobs:
             echo "- Mode: ${mode}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  build_bundle:
-    name: Build JS bundle
+  verify_candidate:
+    name: Verify candidate in clean checkout
     needs: [resolve, prepare]
     if: needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout automation files
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            .github/trulyopen
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage automation files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trulyopen"
+          cp -R .github/trulyopen/. "$RUNNER_TEMP/trulyopen/"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Download candidate bundle
+        if: needs.prepare.outputs.candidate == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trulyopen-candidate
+          path: ${{ runner.temp }}/trulyopen/candidate
+
+      - name: Checkout candidate commit
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          if [[ "${CANDIDATE}" == "true" ]]; then
+            git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}"
+            base_sha="$(git rev-parse "FETCH_HEAD^{commit}")"
+            git fetch --no-tags "$RUNNER_TEMP/trulyopen/candidate/candidate.bundle" "HEAD:refs/heads/trulyopen"
+            git sparse-checkout set --no-cone '/*' '!/.repos/'
+            git -c checkout.workers=0 checkout --detach "${SOURCE_SHA}"
+            if [[ "$(git rev-parse HEAD^)" != "${base_sha}" ]]; then
+              echo "::error::Candidate commit does not have upstream tag ${UPSTREAM_TAG} as its parent."
+              exit 1
+            fi
+          else
+            git fetch --no-tags --depth=1 origin "${SOURCE_SHA}"
+            git sparse-checkout set --no-cone '/*' '!/.repos/'
+            git -c checkout.workers=0 checkout --detach FETCH_HEAD
+          fi
+          if [[ "$(git rev-parse HEAD)" != "${SOURCE_SHA}" ]]; then
+            echo "::error::Checked out commit does not match recorded source_sha ${SOURCE_SHA}."
+            exit 1
+          fi
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Verify clean checkout
+        shell: bash
+        env:
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
+        run: bash "$AUTOMATION_DIR/verify-repo.sh" . "$AUTOMATION_DIR/verify.mjs"
+
+  push_source:
+    name: Push verified trulyopen branch
+    needs: [resolve, prepare, verify_candidate]
+    if: needs.prepare.result == 'success' && needs.verify_candidate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download candidate bundle
+        if: needs.prepare.outputs.candidate == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trulyopen-candidate
+          path: candidate
+
+      - name: Push verified commit
+        if: needs.prepare.outputs.candidate == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_CONFIG_NOSYSTEM=1
+          export GIT_CONFIG_GLOBAL=/dev/null
+          git init -q .
+          git -c core.hooksPath=/dev/null remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c core.hooksPath=/dev/null remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          git -c core.hooksPath=/dev/null fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}"
+          upstream_sha="$(git rev-parse "FETCH_HEAD^{commit}")"
+          git -c core.hooksPath=/dev/null fetch --no-tags "$GITHUB_WORKSPACE/candidate/candidate.bundle" "HEAD:refs/heads/trulyopen"
+          if [[ "$(git rev-parse refs/heads/trulyopen)" != "${SOURCE_SHA}" ]]; then
+            echo "::error::Candidate bundle did not contain expected commit ${SOURCE_SHA}."
+            exit 1
+          fi
+          if [[ "$(git rev-parse "${SOURCE_SHA}^")" != "${upstream_sha}" ]]; then
+            echo "::error::Candidate commit does not have upstream tag ${UPSTREAM_TAG} as its parent."
+            exit 1
+          fi
+          askpass="$(mktemp "$RUNNER_TEMP/trulyopen-askpass.XXXXXX")"
+          cat > "$askpass" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *sername*) printf '%s\n' x-access-token ;;
+            *) printf '%s\n' "$GH_TOKEN" ;;
+          esac
+          SH
+          chmod 700 "$askpass"
+          trap 'rm -f "$askpass"' EXIT
+          GIT_ASKPASS="$askpass" git -c credential.helper= -c core.hooksPath=/dev/null push "https://github.com/${GITHUB_REPOSITORY}.git" "refs/heads/trulyopen:refs/heads/trulyopen" --force
+          echo "Pushed verified trulyopen commit ${SOURCE_SHA}."
+
+      - name: Record skipped push
+        if: needs.prepare.outputs.candidate != 'true'
+        shell: bash
+        run: echo "Existing fork source ref needs no push."
+
+  build_bundle:
+    name: Build JS bundle
+    needs: [resolve, prepare, verify_candidate, push_source]
+    if: needs.prepare.result == 'success' && needs.verify_candidate.result == 'success' && needs.push_source.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -803,6 +1089,8 @@ jobs:
       [
         resolve,
         prepare,
+        verify_candidate,
+        push_source,
         build_bundle,
         desktop_mac_arm64,
         desktop_mac_x64,
@@ -814,6 +1102,8 @@ jobs:
     if: >-
       !failure() && !cancelled() &&
       needs.prepare.result == 'success' &&
+      needs.verify_candidate.result == 'success' &&
+      needs.push_source.result == 'success' &&
       needs.build_bundle.result == 'success' &&
       needs.desktop_mac_arm64.result == 'success' &&
       needs.desktop_mac_x64.result == 'success' &&
@@ -844,44 +1134,103 @@ jobs:
 
       - name: Prepare release assets
         shell: bash
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           cd release-assets
-          ls -la
-          shopt -s nullglob extglob
-          updater_files=(!(builder-debug).yml *.blockmap)
+          shopt -s nullglob
+          updater_files=()
+          for file in *.yml *.blockmap; do
+            if [[ "$file" == "builder-debug.yml" || "$file" == *.blockmap ]]; then
+              updater_files+=("$file")
+            fi
+          done
           if (( ${#updater_files[@]} > 0 )); then
             echo "::error::Unsigned trulyopen releases must not carry updater metadata: ${updater_files[*]}"
             exit 1
           fi
-          require_any() {
-            local pattern="$1"
-            local matches=( $pattern )
-            if (( ${#matches[@]} == 0 )); then
-              echo "::error::Missing expected release asset: ${pattern}"
-              exit 1
-            fi
-          }
-          for pattern in \
-            "t3-*-darwin-arm64.tar.gz" "t3-*-linux-arm64.tar.gz" "t3-*-linux-x64.tar.gz" \
-            "t3-*-win32-arm64.zip" "t3-*-win32-x64.zip" \
-            "T3-Code-*-x64.dmg" "T3-Code-*-arm64.dmg" \
-            "T3-Code-*-x64.zip" "T3-Code-*-arm64.zip" \
-            "T3-Code-*-x64.exe" "T3-Code-*-arm64.exe" \
-            "T3-Code-*-amd64.deb" "T3-Code-*-arm64.deb"; do
-            require_any "$pattern"
+          expected=(
+            "t3-${VERSION}-darwin-arm64.tar.gz"
+            "t3-${VERSION}-linux-arm64.tar.gz"
+            "t3-${VERSION}-linux-x64.tar.gz"
+            "t3-${VERSION}-win32-arm64.zip"
+            "t3-${VERSION}-win32-x64.zip"
+            "T3-Code-${VERSION}-amd64.deb"
+            "T3-Code-${VERSION}-arm64.deb"
+            "T3-Code-${VERSION}-arm64.dmg"
+            "T3-Code-${VERSION}-arm64.exe"
+            "T3-Code-${VERSION}-arm64.zip"
+            "T3-Code-${VERSION}-x64.dmg"
+            "T3-Code-${VERSION}-x64.exe"
+            "T3-Code-${VERSION}-x64.zip"
+          )
+          for name in "${expected[@]}"; do
+            [[ -f "$name" ]] || { echo "::error::Missing expected release asset: $name"; exit 1; }
           done
           appimages=( T3-Code-*.AppImage )
-          if (( ${#appimages[@]} < 2 )); then
-            echo "::error::Expected both AppImage architectures, found: ${appimages[*]:-none}"
+          if (( ${#appimages[@]} != 2 )); then
+            echo "::error::Expected exactly two AppImage architectures, found: ${appimages[*]:-none}"
             exit 1
           fi
+          x64_count=0
+          arm_count=0
+          for name in "${appimages[@]}"; do
+            [[ "$name" == "T3-Code-${VERSION}-"* ]] || { echo "::error::Unexpected AppImage name: $name"; exit 1; }
+            case "$name" in
+              *arm64*) arm_count=$((arm_count + 1)) ;;
+              *x86_64*|*x64*) x64_count=$((x64_count + 1)) ;;
+              *) echo "::error::Unexpected AppImage architecture: $name"; exit 1 ;;
+            esac
+          done
+          if (( x64_count != 1 || arm_count != 1 )); then
+            echo "::error::Expected one x64 and one arm64 AppImage, found: ${appimages[*]}"
+            exit 1
+          fi
+          expected_all=( "${expected[@]}" "${appimages[@]}" )
+          for name in *; do
+            [[ "$name" == "SHA256SUMS" ]] && continue
+            found=false
+            for expected_name in "${expected_all[@]}"; do
+              if [[ "$name" == "$expected_name" ]]; then found=true; break; fi
+            done
+            if [[ "$found" != "true" ]]; then
+              echo "::error::Unexpected release asset: $name"
+              exit 1
+            fi
+          done
           archives=(t3-*.tar.gz t3-*.zip)
           if (( ${#archives[@]} == 0 )); then
             echo "::error::No CLI archives were produced."
             exit 1
           fi
           sha256sum "${archives[@]}" > SHA256SUMS
+          scan_dir="$RUNNER_TEMP/trulyopen-cli-scan"
+          rm -rf "$scan_dir"
+          mkdir -p "$scan_dir"
+          for archive in "${archives[@]}"; do
+            dest="$scan_dir/${archive%.tar.gz}"
+            dest="${dest%.zip}"
+            mkdir -p "$dest"
+            case "$archive" in
+              *.tar.gz) tar -xzf "$archive" -C "$dest" ;;
+              *.zip) unzip -q "$archive" -d "$dest" ;;
+              *) echo "::error::Unexpected archive: $archive"; exit 1 ;;
+            esac
+          done
+          set +e
+          grep -ralE 'ingest\.t3\.codes|T3CODE_TELEMETRY_HOST|T3CODE_RELAY_CLIENT_OTLP_TRACES|VITE_RELAY_OTLP_TRACES|T3CODE_MOBILE_OTLP_TRACES|EXPO_PUBLIC_OTLP_TRACES|X-Axiom-Dataset|api\.axiom\.co|anonymous-id|posthog\.com' "$scan_dir" > "$RUNNER_TEMP/trulyopen-cli-scan.txt"
+          grep_status=$?
+          set -e
+          if (( grep_status == 0 )); then
+            cat "$RUNNER_TEMP/trulyopen-cli-scan.txt"
+            echo "::error::CLI archives still contain telemetry endpoints or identifiers."
+            exit 1
+          fi
+          if (( grep_status > 1 )); then
+            echo "::error::Could not scan CLI archives for telemetry strings."
+            exit 1
+          fi
           cat SHA256SUMS
 
       - name: Prepare release notes
@@ -923,49 +1272,124 @@ jobs:
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
           FORCE: ${{ inputs.force }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          existing_release="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq -sr --arg tag "${RELEASE_TAG}" 'add | map(select(.tag_name == $tag)) | first // empty | [.id, (.draft | tostring)] | @tsv')"
+          retry() {
+            local attempt=1
+            until "$@"; do
+              if (( attempt >= 3 )); then return 1; fi
+              sleep 5
+              attempt=$((attempt + 1))
+            done
+          }
+          retarget_tag() {
+            local tag="$1" sha="$2" actual
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+              retry gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" >/dev/null
+            fi
+            retry gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${tag}" -f "sha=${sha}" >/dev/null
+            actual="$(retry gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha')"
+            if [[ "${actual}" != "${sha}" ]]; then
+              echo "::error::Tag ${tag} points at ${actual}, expected ${sha}."
+              return 1
+            fi
+          }
+          releases_json="$(retry gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+          staging_prefix="${RELEASE_TAG}-trulyopen-staging-"
+          staging_drafts="$(jq -sr --arg prefix "${staging_prefix}" 'add | .[] | select(.draft == true and (.tag_name | startswith($prefix))) | .tag_name' <<< "${releases_json}")"
+          if [[ -n "${staging_drafts}" ]]; then
+            while IFS= read -r stale; do
+              [[ -n "${stale}" ]] || continue
+              echo "Removing leftover staging draft ${stale}."
+              retry gh release delete "${stale}" --repo "${GITHUB_REPOSITORY}" --yes
+            done <<< "${staging_drafts}"
+          fi
+          existing_release="$(jq -sr --arg tag "${RELEASE_TAG}" 'add | map(select(.tag_name == $tag)) | first // empty | [.id, (.draft | tostring)] | @tsv' <<< "${releases_json}")"
+          replace_existing=false
+          upload_tag="${RELEASE_TAG}"
           if [[ -n "${existing_release}" ]]; then
             IFS=$'\t' read -r existing_id is_draft <<< "${existing_release}"
             if [[ "${is_draft}" == "true" ]]; then
-              echo "Replacing leftover draft release ${RELEASE_TAG}."
+              echo "Deleting leftover draft release ${RELEASE_TAG}."
+              retry gh release delete "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --yes
             elif [[ "${FORCE}" != "true" ]]; then
               echo "::error::Release ${RELEASE_TAG} already exists in ${GITHUB_REPOSITORY}."
               exit 1
             else
-              echo "Replacing existing release ${RELEASE_TAG}."
+              replace_existing=true
+              upload_tag="${staging_prefix}${RUN_ID}"
+              echo "Staging replacement for existing release ${RELEASE_TAG} as ${upload_tag}."
             fi
-            gh release delete "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --yes
           fi
-          # The fork inherits upstream tags; make sure the release tag points at the verified source.
-          tag_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq '.sha' 2>/dev/null || true)"
-          if [[ -n "${tag_commit}" && "${tag_commit}" != "${SOURCE_SHA}" ]]; then
-            echo "Retargeting tag ${RELEASE_TAG} from ${tag_commit} to ${SOURCE_SHA}."
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}"
+          if [[ "${replace_existing}" != "true" ]]; then
+            retarget_tag "${RELEASE_TAG}" "${SOURCE_SHA}"
+            retry gh release create "${upload_tag}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --draft \
+              --verify-tag \
+              --title "T3 Code ${VERSION} (trulyopen)" \
+              --notes-file release-notes.md
+          else
+            retry gh release create "${upload_tag}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --draft \
+              --target "${SOURCE_SHA}" \
+              --title "T3 Code ${VERSION} (trulyopen)" \
+              --notes-file release-notes.md
           fi
-          gh release create "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --target "$SOURCE_SHA" \
-            --title "T3 Code ${VERSION} (trulyopen)" \
-            --notes-file release-notes.md
-          created_tag="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq '.sha')"
-          if [[ "${created_tag}" != "${SOURCE_SHA}" ]]; then
-            echo "::error::Release tag ${RELEASE_TAG} points at ${created_tag}, expected ${SOURCE_SHA}."
-            exit 1
-          fi
-          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" release-assets/* --clobber
-          asset_count="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
-          file_count="$(find release-assets -maxdepth 1 -type f | wc -l | tr -d ' ')"
-          if [[ "$asset_count" -ne "$file_count" ]]; then
+          draft_id="$(retry gh release view "${upload_tag}" --repo "${GITHUB_REPOSITORY}" --json databaseId --jq '.databaseId')"
+          retry gh release upload "${upload_tag}" --repo "${GITHUB_REPOSITORY}" release-assets/* --clobber
+          assets_json="$(retry gh api "repos/${GITHUB_REPOSITORY}/releases/${draft_id}/assets?per_page=100")"
+          file_count=0
+          for file in release-assets/*; do
+            name="$(basename "${file}")"
+            size="$(stat -c %s "${file}")"
+            digest="sha256:$(sha256sum "${file}" | awk '{print $1}')"
+            if ! jq -e --arg name "${name}" --argjson size "${size}" --arg digest "${digest}" '
+              first(.[] | select(.name == $name)) as $a |
+              ($a != null) and ($a.size == $size) and ($a.state == "uploaded") and (($a.digest == null) or ($a.digest == $digest))
+            ' <<< "${assets_json}" >/dev/null; then
+              echo "::error::Uploaded asset ${name} is missing, incomplete, or has the wrong size/digest."
+              exit 1
+            fi
+            file_count=$((file_count + 1))
+          done
+          asset_count="$(jq 'length' <<< "${assets_json}")"
+          if [[ "${asset_count}" != "${file_count}" ]]; then
             echo "::error::Uploaded ${asset_count} assets but expected ${file_count}."
             exit 1
           fi
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"trulyopen release failed: ${UPSTREAM_TAG}\" in:title" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
-          if [[ -n "$issue" ]]; then
-            gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Released ${RELEASE_TAG}: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" || true
+          if [[ "${replace_existing}" == "true" ]]; then
+            retry gh release delete "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --yes
+            retarget_tag "${RELEASE_TAG}" "${SOURCE_SHA}"
+            retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+              -f "tag_name=${RELEASE_TAG}" -f "target_commitish=${SOURCE_SHA}" \
+              -F draft=false -f make_latest=true >/dev/null
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${upload_tag}" >/dev/null 2>&1; then
+              retry gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${upload_tag}" >/dev/null
+            fi
+          else
+            retarget_tag "${RELEASE_TAG}" "${SOURCE_SHA}"
+            retry gh release edit "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
+          fi
+          final_tag="$(retry gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq '.sha')"
+          if [[ "${final_tag}" != "${SOURCE_SHA}" ]]; then
+            echo "::error::Release tag ${RELEASE_TAG} points at ${final_tag}, expected ${SOURCE_SHA}."
+            exit 1
+          fi
+          release_json="$(retry gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
+          if [[ "$(jq -r '.draft' <<< "${release_json}")" != "false" ]]; then
+            echo "::error::Release ${RELEASE_TAG} is not published."
+            exit 1
+          fi
+          if [[ "$(jq -r '.assets | length' <<< "${release_json}")" != "${file_count}" ]]; then
+            echo "::error::Published release ${RELEASE_TAG} does not contain all uploaded assets."
+            exit 1
+          fi
+          issue="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"trulyopen release failed: ${UPSTREAM_TAG}\" in:title" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+          if [[ -n "${issue}" ]]; then
+            gh issue close "${issue}" --repo "${GITHUB_REPOSITORY}" --comment "Released ${RELEASE_TAG}: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" || true
           fi
 
   notify_failure:
@@ -974,6 +1398,8 @@ jobs:
       [
         resolve,
         prepare,
+        verify_candidate,
+        push_source,
         build_bundle,
         desktop_mac_arm64,
         desktop_mac_x64,
@@ -983,7 +1409,7 @@ jobs:
         desktop_win_arm64,
         publish,
       ]
-    if: failure() && needs.resolve.result == 'success' && needs.resolve.outputs.should_run == 'true'
+    if: failure() && (needs.resolve.result != 'success' || needs.resolve.outputs.should_run == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -995,7 +1421,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag || inputs.upstream_tag || 'resolve' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
