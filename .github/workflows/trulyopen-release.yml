@@ -43,10 +43,6 @@ on:
         default: "5"
         type: string
 
-concurrency:
-  group: trulyopen-release
-  cancel-in-progress: false
-
 permissions:
   contents: read
   actions: read
