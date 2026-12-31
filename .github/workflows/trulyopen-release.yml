@@ -1,0 +1,707 @@
+name: TrulyOpen release
+
+# Watches pingdotgg/t3code for a new stable release (vX.Y.Z), removes telemetry and related
+# outbound reporting with an agent, verifies the result, builds the Windows/macOS/Linux desktop
+# apps and CLI archives, and publishes them as vX.Y.Z-trulyopen in this fork.
+on:
+  schedule:
+    - cron: "23 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Upstream stable release tag to process (vX.Y.Z). Defaults to the latest stable release."
+        required: false
+        type: string
+      skip_agent:
+        description: "Build an existing ref without running the agent (used for the first build or a direct rebuild)."
+        required: false
+        default: false
+        type: boolean
+      source_ref:
+        description: "Existing branch, tag or SHA to build when skip_agent is true. Defaults to trulyopen."
+        required: false
+        default: ""
+        type: string
+      force:
+        description: "Replace an existing vX.Y.Z-trulyopen release for this upstream tag."
+        required: false
+        default: false
+        type: boolean
+      model:
+        description: "Optional agent model override (OpenCode model id under the trulyopen provider)."
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: trulyopen-release
+  cancel-in-progress: false
+
+permissions:
+  # The workflow pushes the trulyopen branch and creates the fork's GitHub Release.
+  contents: write
+  actions: read
+
+env:
+  UPSTREAM_REPOSITORY: pingdotgg/t3code
+
+jobs:
+  resolve:
+    name: Resolve upstream release
+    if: github.repository != 'pingdotgg/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.resolve.outputs.should_run }}
+      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      skip_agent: ${{ steps.resolve.outputs.skip_agent }}
+      source_ref: ${{ steps.resolve.outputs.source_ref }}
+    steps:
+      - id: resolve
+        name: Resolve release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG_INPUT: ${{ inputs.upstream_tag }}
+          SKIP_AGENT_INPUT: ${{ inputs.skip_agent }}
+          SOURCE_REF_INPUT: ${{ inputs.source_ref }}
+          FORCE_INPUT: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          echo "should_run=false" >> "$GITHUB_OUTPUT"
+          echo "skip_agent=${SKIP_AGENT_INPUT:-false}" >> "$GITHUB_OUTPUT"
+          echo "source_ref=${SOURCE_REF_INPUT:-trulyopen}" >> "$GITHUB_OUTPUT"
+
+          if [[ -n "${UPSTREAM_TAG_INPUT}" ]]; then
+            tag="${UPSTREAM_TAG_INPUT}"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::upstream_tag must be a stable tag like v0.1.18 (got '$tag')."
+              exit 1
+            fi
+            release_json="$(gh api "repos/${UPSTREAM_REPOSITORY}/releases/tags/${tag}")"
+            if [[ "$(jq -r '.draft // false' <<< "$release_json")" == "true" || "$(jq -r '.prerelease // false' <<< "$release_json")" == "true" ]]; then
+              echo "::error::${tag} is not a published stable release."
+              exit 1
+            fi
+          else
+            release_json="$(gh api "repos/${UPSTREAM_REPOSITORY}/releases?per_page=50" | jq -c '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | .[0] // empty')"
+            if [[ -z "$release_json" ]]; then
+              echo "::notice::No stable upstream release found yet."
+              echo "skip_reason=no-stable-release" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          tag="$(jq -r '.tag_name' <<< "$release_json")"
+          version="${tag#v}"
+          release_tag="${tag}-trulyopen"
+          echo "upstream_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" --jq '.tag_name' 2>/dev/null || true)"
+          if [[ -n "$existing" && "${FORCE_INPUT}" != "true" ]]; then
+            echo "::notice::Release ${release_tag} already exists in ${GITHUB_REPOSITORY}; skipping. Pass force=true to rebuild it."
+            echo "skip_reason=already-released" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    name: Prepare trulyopen source
+    needs: [resolve]
+    if: needs.resolve.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      source_sha: ${{ steps.finalize.outputs.source_sha }}
+    steps:
+      - name: Checkout automation files
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            .github/trulyopen
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage automation files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trulyopen"
+          cp -R .github/trulyopen/. "$RUNNER_TEMP/trulyopen/"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Checkout upstream release for agent
+        if: needs.resolve.outputs.skip_agent != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -B trulyopen FETCH_HEAD
+          git branch -f base HEAD
+          git config user.name "trulyopen-agent"
+          git config user.email "${GITHUB_REPOSITORY}@users.noreply.github.com"
+
+      - name: Checkout existing fork ref
+        if: needs.resolve.outputs.skip_agent == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ needs.resolve.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${SOURCE_REF}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -B trulyopen FETCH_HEAD
+          git branch -f base HEAD
+
+      - name: Setup dependencies
+        if: needs.resolve.outputs.skip_agent != 'true'
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Install OpenCode CLI
+        if: needs.resolve.outputs.skip_agent != 'true'
+        shell: bash
+        run: npm install -g @opencode/cli@2.7.0
+
+      - name: Configure agent provider
+        if: needs.resolve.outputs.skip_agent != 'true'
+        shell: bash
+        env:
+          AGENT_BASE_URL: ${{ vars.TRULYOPEN_AGENT_BASE_URL }}
+          AGENT_MODEL: ${{ inputs.model || vars.TRULYOPEN_AGENT_MODEL }}
+          AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "${AGENT_BASE_URL}" ]] || missing+=(vars.TRULYOPEN_AGENT_BASE_URL)
+          [[ -n "${AGENT_MODEL}" ]] || missing+=(vars.TRULYOPEN_AGENT_MODEL)
+          [[ -n "${AGENT_API_KEY}" ]] || missing+=(secrets.TRULYOPEN_AGENT_API_KEY)
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing agent configuration: ${missing[*]}. See .github/trulyopen/README.md."
+            exit 1
+          fi
+          mkdir -p "$HOME/.config/opencode"
+          jq -n \
+            --arg baseUrl "${AGENT_BASE_URL}" \
+            --arg model "${AGENT_MODEL}" \
+            '{
+              "$schema": "https://opencode.ai/config.json",
+              model: ("trulyopen/" + $model),
+              providers: {
+                trulyopen: {
+                  name: "TrulyOpen Agent",
+                  env: ["TRULYOPEN_AGENT_API_KEY"],
+                  package: "@opencode/ai/providers/openai-compatible",
+                  settings: { baseURL: $baseUrl },
+                  models: { ($model): { name: $model } }
+                }
+              }
+            }' > "$HOME/.config/opencode/opencode.json"
+          echo "TRULYOPEN_AGENT_MODEL_ID=trulyopen/${AGENT_MODEL}" >> "$GITHUB_ENV"
+
+      - name: Run de-telemetry agent
+        if: needs.resolve.outputs.skip_agent != 'true'
+        shell: bash
+        timeout-minutes: 100
+        env:
+          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          export OPENCODE_DISABLE_FREE_MODELS=1
+          prompt="$RUNNER_TEMP/trulyopen/prompt.md"
+          cat > "$prompt" <<'PROMPT'
+          You are the trulyopen release agent working in a clean checkout of an official stable
+          T3 Code release. Your job is to remove telemetry, outbound reporting and auto-updates
+          from this checkout as specified in the task document, and make every required check pass.
+
+          The task specification is at:
+            $RUNNER_TEMP/trulyopen/DE-TELEMETRY.md
+          The deterministic privacy verification script is at:
+            $RUNNER_TEMP/trulyopen/verify.mjs
+
+          Read the task specification first. The repository's own AGENTS.md and contributor
+          rules describe how to contribute to upstream T3 Code; they do NOT apply to this
+          automated task. Follow only the task specification and this prompt.
+
+          Work autonomously in the current directory. Before finishing, run and pass every check
+          listed in the task specification's "Verification" section:
+            node "$RUNNER_TEMP/trulyopen/verify.mjs" --root .
+            ./node_modules/.bin/vp run check apps/server/src apps/web/src apps/desktop/src packages/shared/src packages/client-runtime/src packages/contracts/src
+            node scripts/i18n-check.ts apps/web
+            node scripts/knip-check.ts
+            ./node_modules/.bin/vp fmt --check
+
+          Rules:
+          - Conventions in the task specification override upstream contributor instructions.
+          - Never edit .github/trulyopen/** or .github/workflows/**.
+          - Do not commit, push, amend, or change git history; leave your edits in the working tree.
+          - Do not ask questions; make reasonable decisions and finish the task.
+          When done, reply with a short summary of the changes and verification results.
+          PROMPT
+          # Expand the environment paths in the prompt now that the here-doc is written.
+          sed -i "s|\$RUNNER_TEMP/trulyopen|${RUNNER_TEMP}/trulyopen|g" "$prompt"
+          opencode run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "$(cat "$prompt")" 2>&1 | tee "$RUNNER_TEMP/trulyopen/agent.log"
+
+      - name: Verify, repair if needed, and commit
+        if: needs.resolve.outputs.skip_agent != 'true'
+        shell: bash
+        timeout-minutes: 45
+        env:
+          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          export OPENCODE_DISABLE_FREE_MODELS=1
+          verify() {
+            node "$RUNNER_TEMP/trulyopen/verify.mjs" --root . || return 1
+            ./node_modules/.bin/vp run check apps/server/src apps/web/src apps/desktop/src packages/shared/src packages/client-runtime/src packages/contracts/src || return 1
+            node scripts/i18n-check.ts apps/web || return 1
+            node scripts/knip-check.ts || return 1
+            ./node_modules/.bin/vp fmt --check || return 1
+          }
+          if ! verify > "$RUNNER_TEMP/trulyopen/verify.log" 2>&1; then
+            echo "::warning::Verification failed after the first agent run; asking the agent to repair."
+            cat "$RUNNER_TEMP/trulyopen/verify.log"
+            repair="$RUNNER_TEMP/trulyopen/repair.md"
+            {
+              echo "Your changes failed the required verification. Fix every failure below while keeping all requirements in $RUNNER_TEMP/trulyopen/DE-TELEMETRY.md satisfied. Do not edit verification scripts, .github/trulyopen, or .github/workflows. Do not commit or push."
+              echo
+              echo '```'
+              tail -c 30000 "$RUNNER_TEMP/trulyopen/verify.log"
+              echo '```'
+            } > "$repair"
+            opencode run --auto --model "${TRULYOPEN_AGENT_MODEL_ID}" "$(cat "$repair")" 2>&1 | tee -a "$RUNNER_TEMP/trulyopen/agent.log"
+            verify
+          fi
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "::error::The agent made no changes to the checkout."
+            exit 1
+          fi
+          git add -A
+          git commit -m "chore(trulyopen): remove telemetry for ${UPSTREAM_TAG}"
+
+      - name: Verify existing source ref
+        if: needs.resolve.outputs.skip_agent == 'true'
+        shell: bash
+        run: node "$RUNNER_TEMP/trulyopen/verify.mjs" --root .
+
+      - name: Push trulyopen branch
+        if: needs.resolve.outputs.skip_agent != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/trulyopen" --force
+
+      - id: finalize
+        name: Record source commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          echo "source_sha=${sha}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### TrulyOpen source"
+            echo
+            echo "- Upstream: ${UPSTREAM_TAG:-unknown}"
+            echo "- Commit: ${sha}"
+            echo "- Mode: ${{ needs.resolve.outputs.skip_agent == 'true' && 'existing ref' || 'agent' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build_bundle:
+    name: Build JS bundle
+    needs: [resolve, prepare]
+    if: needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      clerk_publishable_key: ${{ steps.public_config.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ steps.public_config.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ steps.public_config.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ steps.public_config.outputs.relay_url }}
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${SOURCE_SHA}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - id: public_config
+        name: Resolve T3 Connect public config
+        shell: bash
+        run: |
+          set -euo pipefail
+          env_example() { sed -n "s|^T3CODE_$1=||p" .env.example | tail -n 1; }
+          clerk_publishable_key="$(env_example CLERK_PUBLISHABLE_KEY)"
+          clerk_jwt_template="$(env_example CLERK_JWT_TEMPLATE)"
+          clerk_cli_oauth_client_id="$(env_example CLERK_CLI_OAUTH_CLIENT_ID)"
+          relay_domain="$(sed -n 's|^T3CODE_RELAY_URL=https://||p' .env.example | tail -n 1)"
+          missing=()
+          for name in clerk_publishable_key clerk_jwt_template clerk_cli_oauth_client_id relay_domain; do
+            [[ -n "${!name:-}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::.env.example is missing T3 Connect public config: ${missing[*]}"
+            exit 1
+          fi
+          echo "clerk_publishable_key=${clerk_publishable_key}" >> "$GITHUB_OUTPUT"
+          echo "clerk_jwt_template=${clerk_jwt_template}" >> "$GITHUB_OUTPUT"
+          echo "clerk_cli_oauth_client_id=${clerk_cli_oauth_client_id}" >> "$GITHUB_OUTPUT"
+          echo "relay_url=https://${relay_domain}" >> "$GITHUB_OUTPUT"
+          {
+            echo "T3CODE_CLERK_PUBLISHABLE_KEY=${clerk_publishable_key}"
+            echo "T3CODE_CLERK_JWT_TEMPLATE=${clerk_jwt_template}"
+            echo "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=${clerk_cli_oauth_client_id}"
+            echo "T3CODE_RELAY_URL=https://${relay_domain}"
+          } >> "$GITHUB_ENV"
+
+      - name: Align package versions
+        shell: bash
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: node scripts/update-release-package-versions.ts "${VERSION}"
+
+      - name: Check bundle-only build support
+        id: bundle_build
+        shell: bash
+        run: |
+          script="$(node -p "require('./package.json').scripts['build:desktop:bundle'] ? 'build:desktop:bundle' : 'build:desktop'")"
+          echo "script=${script}" >> "$GITHUB_OUTPUT"
+
+      - name: Install browser secret helper build libraries
+        if: steps.bundle_build.outputs.script == 'build:desktop'
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
+
+      - name: Build JS bundle
+        shell: bash
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: vp run ${{ steps.bundle_build.outputs.script }}
+
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
+      - name: Verify built bundle has no telemetry endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rIlE 'ingest\.t3\.codes|T3CODE_TELEMETRY_HOST|X-Axiom-Dataset|api\.axiom\.co|anonymous-id|posthog\.com' apps/server/dist apps/desktop/dist-electron; then
+            echo "::error::Built bundle still contains telemetry endpoints or identifiers."
+            exit 1
+          fi
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+            !apps/server/dist/client/**/*.map
+            !apps/desktop/dist-electron/**/*.map
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop_mac_arm64:
+    name: Desktop macOS arm64
+    needs: [resolve, prepare, build_bundle]
+    if: needs.prepare.result == 'success' && needs.build_bundle.result == 'success'
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.prepare.outputs.source_sha }}
+      release_channel: preview
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ needs.build_bundle.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.build_bundle.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.build_bundle.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.build_bundle.outputs.relay_url }}
+      bundle_job: Build JS bundle
+      label: macOS arm64
+      runner: macos-15
+      platform: mac
+      target: dmg
+      arch: arm64
+      rust_target: aarch64-apple-darwin
+      resource_key: darwin-arm64
+      cli_archive: true
+      launch_check: true
+
+  desktop_mac_x64:
+    name: Desktop macOS x64
+    needs: [resolve, prepare, build_bundle]
+    if: needs.prepare.result == 'success' && needs.build_bundle.result == 'success'
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.prepare.outputs.source_sha }}
+      release_channel: preview
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ needs.build_bundle.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.build_bundle.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.build_bundle.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.build_bundle.outputs.relay_url }}
+      bundle_job: Build JS bundle
+      label: macOS x64
+      runner: macos-15-intel
+      platform: mac
+      target: dmg
+      arch: x64
+      rust_target: x86_64-apple-darwin
+      resource_key: darwin-x64
+      cli_archive: false
+
+  desktop_linux_x64:
+    name: Desktop Linux x64
+    needs: [resolve, prepare, build_bundle]
+    if: needs.prepare.result == 'success' && needs.build_bundle.result == 'success'
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.prepare.outputs.source_sha }}
+      release_channel: preview
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ needs.build_bundle.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.build_bundle.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.build_bundle.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.build_bundle.outputs.relay_url }}
+      bundle_job: Build JS bundle
+      label: Linux x64
+      runner: ubuntu-24.04
+      platform: linux
+      target: AppImage
+      arch: x64
+      rust_target: x86_64-unknown-linux-gnu
+      resource_key: linux-x64
+      cli_archive: true
+      launch_check: true
+
+  desktop_linux_arm64:
+    name: Desktop Linux arm64
+    needs: [resolve, prepare, build_bundle]
+    if: needs.prepare.result == 'success' && needs.build_bundle.result == 'success'
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.prepare.outputs.source_sha }}
+      release_channel: preview
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ needs.build_bundle.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.build_bundle.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.build_bundle.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.build_bundle.outputs.relay_url }}
+      bundle_job: Build JS bundle
+      label: Linux arm64
+      runner: ubuntu-24.04-arm
+      platform: linux
+      target: AppImage
+      arch: arm64
+      rust_target: aarch64-unknown-linux-gnu
+      resource_key: linux-arm64
+      cli_archive: true
+
+  desktop_win_x64:
+    name: Desktop Windows x64
+    needs: [resolve, prepare, build_bundle]
+    if: needs.prepare.result == 'success' && needs.build_bundle.result == 'success'
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.prepare.outputs.source_sha }}
+      release_channel: preview
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ needs.build_bundle.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.build_bundle.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.build_bundle.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.build_bundle.outputs.relay_url }}
+      bundle_job: Build JS bundle
+      label: Windows x64
+      runner: ubuntu-24.04
+      verify_runner: windows-2025
+      platform: win
+      target: nsis
+      arch: x64
+      rust_target: x86_64-pc-windows-msvc
+      resource_key: win32-x64
+      cli_archive: true
+
+  desktop_win_arm64:
+    name: Desktop Windows arm64
+    needs: [resolve, prepare, build_bundle]
+    if: needs.prepare.result == 'success' && needs.build_bundle.result == 'success'
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      ref: ${{ needs.prepare.outputs.source_sha }}
+      release_channel: preview
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ needs.build_bundle.outputs.clerk_publishable_key }}
+      clerk_jwt_template: ${{ needs.build_bundle.outputs.clerk_jwt_template }}
+      clerk_cli_oauth_client_id: ${{ needs.build_bundle.outputs.clerk_cli_oauth_client_id }}
+      relay_url: ${{ needs.build_bundle.outputs.relay_url }}
+      bundle_job: Build JS bundle
+      label: Windows arm64
+      runner: ubuntu-24.04
+      verify_runner: windows-11-arm
+      platform: win
+      target: nsis
+      arch: arm64
+      rust_target: aarch64-pc-windows-msvc
+      resource_key: win32-arm64
+      cli_archive: true
+
+  publish:
+    name: Publish trulyopen release
+    needs:
+      [
+        resolve,
+        prepare,
+        build_bundle,
+        desktop_mac_arm64,
+        desktop_mac_x64,
+        desktop_linux_x64,
+        desktop_linux_arm64,
+        desktop_win_x64,
+        desktop_win_arm64,
+      ]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.build_bundle.result == 'success' &&
+      needs.desktop_mac_arm64.result == 'success' &&
+      needs.desktop_mac_x64.result == 'success' &&
+      needs.desktop_linux_x64.result == 'success' &&
+      needs.desktop_linux_arm64.result == 'success' &&
+      needs.desktop_win_x64.result == 'success' &&
+      needs.desktop_win_arm64.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download CLI archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          ls -la
+          shopt -s nullglob extglob
+          updater_files=(!(builder-debug).yml *.blockmap)
+          if (( ${#updater_files[@]} > 0 )); then
+            echo "::error::Unsigned trulyopen releases must not carry updater metadata: ${updater_files[*]}"
+            exit 1
+          fi
+          archives=(t3-*.tar.gz t3-*.zip)
+          if (( ${#archives[@]} == 0 )); then
+            echo "::error::No CLI archives were produced."
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Prepare release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          notes=release-notes.md
+          {
+            echo "Automated trulyopen build of T3 Code ${VERSION} (upstream tag \`${UPSTREAM_TAG}\`)."
+            echo
+            echo "- Telemetry, analytics, automatic error reporting and relay tracing removed."
+            echo "- Auto-updates disabled."
+            echo "- Upstream release: https://github.com/${UPSTREAM_REPOSITORY}/releases/tag/${UPSTREAM_TAG}"
+            echo "- Source commit: \`${SOURCE_SHA}\`"
+            echo
+            echo "---"
+            echo
+          } > "$notes"
+          if gh api "repos/${UPSTREAM_REPOSITORY}/releases/tags/${UPSTREAM_TAG}" --jq '.body // ""' > "$RUNNER_TEMP/upstream-notes.md" 2>/dev/null; then
+            cat "$RUNNER_TEMP/upstream-notes.md" >> "$notes"
+          else
+            echo "See the upstream release for changelog details." >> "$notes"
+          fi
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [[ "$FORCE" == "true" ]]; then
+              gh release delete "$RELEASE_TAG" --yes --cleanup-tag
+            else
+              echo "::error::Release ${RELEASE_TAG} already exists in ${GITHUB_REPOSITORY}."
+              exit 1
+            fi
+          fi
+          gh release create "$RELEASE_TAG" \
+            --target "$SOURCE_SHA" \
+            --title "T3 Code ${VERSION} (trulyopen)" \
+            --notes-file release-notes.md \
+            --latest \
+            release-assets/*
