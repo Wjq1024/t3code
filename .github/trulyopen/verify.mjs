@@ -25,7 +25,13 @@ const pass = (check) => checks.push(check);
 const abs = (rel) => NodePath.join(root, rel);
 const read = (rel) => NodeFS.readFileSync(abs(rel), "utf8");
 
-const scanDirs = ["apps/server/src", "apps/web/src", "apps/desktop/src"];
+const scanDirs = [
+  "apps/server/src",
+  "apps/web/src",
+  "apps/desktop/src",
+  "apps/mobile/src",
+  "apps/mobile-nitro/src",
+];
 const packagesRoot = abs("packages");
 if (NodeFS.existsSync(packagesRoot)) {
   for (const entry of NodeFS.readdirSync(packagesRoot, { withFileTypes: true })) {
@@ -99,14 +105,26 @@ const forbiddenPatterns = [
   { label: "Axiom collector endpoint", re: /api\.axiom\.co/i },
   { label: "PostHog reference", re: /posthog/i },
   { label: "telemetry anonymous id file", re: /anonymous-id/ },
+  {
+    label: "analytics device id storage",
+    re: /t3code\.analytics\.device-id|t3code:analytics-device-id/,
+  },
   { label: "web telemetry fleet", re: /telemetryFleet/ },
   { label: "web client error reporting", re: /clientErrorReporting/ },
 ];
+const tracingEnvLabels = new Set([
+  "relay tracing env (server)",
+  "relay tracing env (web)",
+  "mobile OTLP tracing env (server)",
+  "mobile OTLP tracing env (expo)",
+]);
 
 for (const rel of scanned) {
   const text = read(rel);
   const lines = text.split("\n");
   for (const { label, re } of forbiddenPatterns) {
+    // The build-config loader must strip these prefixes, so it is the one file allowed to name them.
+    if (rel === "scripts/lib/public-config.ts" && tracingEnvLabels.has(label)) continue;
     const index = lines.findIndex((line) => re.test(line));
     if (index !== -1) {
       fail(
@@ -369,9 +387,14 @@ const windowIpc = "apps/desktop/src/ipc/methods/window.ts";
 if (NodeFS.existsSync(abs(windowIpc))) {
   const text = read(windowIpc);
   const start = text.indexOf("installRelayTelemetryEnabled");
+  const end = start === -1 ? -1 : text.indexOf("export const getSystemLocale", start);
   if (start === -1)
     fail("desktop-relay-ipc", `${windowIpc} is missing installRelayTelemetryEnabled`);
-  else if (!/handler:\s*\(\)\s*=>\s*Effect\.succeed\(\s*false\s*\)/.test(text)) {
+  else if (
+    !/handler:\s*\(\)\s*=>\s*Effect\.succeed\(\s*false\s*\)/.test(
+      text.slice(start, end === -1 ? undefined : end),
+    )
+  ) {
     fail("desktop-relay-ipc", `${windowIpc} relay telemetry handler must always return false`);
   }
 }
@@ -400,15 +423,111 @@ expectAbsent(
   [["upstream release repository", /pingdotgg\/t3code/]],
   "fork-update-source",
 );
-pass("CLI/server/SSH release downloads resolve to the fork repository");
+for (const rel of [
+  "scripts/install.sh",
+  "scripts/install.ps1",
+  "scripts/npm-launcher/t3.mjs",
+  "packaging/aur/scripts/release.sh",
+  "packaging/aur/t3code-bin/PKGBUILD",
+  "packaging/aur/t3code-nightly-bin/PKGBUILD",
+]) {
+  expectPresent(rel, /Wjq1024\/t3code/, "fork-update-source", "fork release repository");
+  expectAbsent(rel, [["upstream release repository", /pingdotgg\/t3code/]], "fork-update-source");
+}
+expectPresent(
+  "apps/web/src/components/desktopUpdate.logic.ts",
+  /DEFAULT_DESKTOP_RELEASE_REPOSITORY\s*=\s*["']Wjq1024\/t3code["']/,
+  "fork-update-source",
+  "fork desktop release repository",
+);
+expectAbsent(
+  "apps/web/src/components/desktopUpdate.logic.ts",
+  [
+    [
+      "upstream desktop release repository",
+      /DEFAULT_DESKTOP_RELEASE_REPOSITORY\s*=\s*["']pingdotgg/,
+    ],
+  ],
+  "fork-update-source",
+);
+expectPresent(
+  "apps/desktop/src/app/DesktopStartupRecovery.ts",
+  /https:\/\/github\.com\/Wjq1024\/t3code\/releases/,
+  "fork-update-source",
+  "fork recovery release URL",
+);
+expectPresent(
+  "apps/web/src/branding.ts",
+  /DESKTOP_DOWNLOAD_URL\s*=\s*["']https:\/\/github\.com\/Wjq1024\/t3code\/releases\/latest["']/,
+  "fork-update-source",
+  "fork desktop download URL",
+);
+expectPresent(
+  "apps/server/src/provider/ModelManifest.ts",
+  /https:\/\/raw\.githubusercontent\.com\/Wjq1024\/t3code\/trulyopen\/apps\/server\/src\/provider\/model-manifest\.json/,
+  "fork-update-source",
+  "fork model manifest URL",
+);
+expectAbsent(
+  "apps/server/src/provider/ModelManifest.ts",
+  [["upstream model manifest URL", /raw\.githubusercontent\.com\/pingdotgg\/t3code/]],
+  "fork-update-source",
+);
+expectPresent(
+  "apps/web/src/lib/bootError.ts",
+  /Wjq1024\/t3code\/releases\/latest/,
+  "fork-install-links",
+  "fork desktop download URL",
+);
+expectAbsent(
+  "apps/web/src/lib/bootError.ts",
+  [
+    ["upstream download site", /t3\.codes\/download/],
+    ["upstream repository", /pingdotgg\/t3code/],
+  ],
+  "fork-install-links",
+);
+for (const rel of [
+  "apps/web/src/components/InstallT3Commands.tsx",
+  "apps/server/src/cli/install.ts",
+  "apps/server/src/cloud/servicePreflight.ts",
+  "packages/ssh/src/tunnel.ts",
+]) {
+  expectPresent(
+    rel,
+    /raw\.githubusercontent\.com\/Wjq1024\/t3code\/trulyopen\/scripts\/install\.(?:sh|ps1)/,
+    "fork-install-links",
+    "fork install script URL",
+  );
+  expectAbsent(
+    rel,
+    [
+      ["upstream install script", /t3\.codes\/install\.(?:sh|ps1)/],
+      ["upstream repository", /pingdotgg\/t3code/],
+    ],
+    "fork-install-links",
+  );
+}
+expectAbsent(
+  "apps/server/src/cli/update.ts",
+  [["upstream release repository", /pingdotgg\/t3code/]],
+  "fork-update-source",
+);
+pass("CLI/server/SSH/installer downloads and links resolve to the fork repository");
 
 expectAbsent(
   "scripts/lib/public-config.ts",
   [
-    ["relay OTLP env mapping", /T3CODE_RELAY_CLIENT_OTLP_TRACES|VITE_RELAY_OTLP_TRACES/],
-    ["mobile OTLP env mapping", /T3CODE_MOBILE_OTLP_TRACES|EXPO_PUBLIC_OTLP_TRACES/],
+    ["relay OTLP config field", /relayClientOtlpTraces/i],
+    ["mobile OTLP config field", /mobileOtlpTraces/i],
   ],
   "build-public-config",
+);
+expectPresent(
+  "scripts/lib/public-config.ts",
+  /OTLP_TRACES_/,
+  "build-public-config",
+  "OTLP tracing env denylist",
 );
 pass("build environment loading drops upstream OTLP tracing variables");
 
@@ -431,18 +550,31 @@ pass("desktop packaging never embeds an electron-updater publish feed");
 expectAbsent(
   "apps/web/src/lib/backgroundActivityReporter.ts",
   [
-    ["persistent browser identity", /localStorage|t3\.backgroundActivity\.clientId/],
+    ["persistent browser identity", /localStorage|sessionStorage|t3\.backgroundActivity\.clientId/],
     ["CLIENT_ID_STORAGE_KEY", /CLIENT_ID_STORAGE_KEY/],
   ],
   "background-activity-client-id",
 );
 expectPresent(
   "apps/web/src/lib/backgroundActivityReporter.ts",
-  /let ephemeralClientId/,
+  /randomUUID\s*\(/,
   "background-activity-client-id",
-  "ephemeral client id",
+  "in-memory randomUUID client id",
 );
 pass("background activity reporting uses an ephemeral per-page client id");
+
+expectPresent(
+  "packages/contracts/src/settings.ts",
+  /DEFAULT_TELEMETRY_TIER:\s*TelemetryTier\s*=\s*["']off["']/,
+  "telemetry-defaults",
+  "off telemetry default",
+);
+expectAbsent(
+  "apps/server/src/environment/ServerEnvironment.ts",
+  [["telemetry tier capability", /telemetryTiers:\s*true/]],
+  "telemetry-defaults",
+);
+pass("server telemetry defaults are off and no longer advertise tiers");
 
 expectAbsent(
   "apps/server/src/server.ts",
@@ -484,17 +616,93 @@ expectPresent(
   "mobile-crash-reports",
   "dispatchingEnabled: false",
 );
+expectPresent(
+  "apps/mobile/src/features/observability/observe.ts",
+  /errorHandlingEnabled:\s*false/,
+  "mobile-crash-reports",
+  "errorHandlingEnabled: false",
+);
+expectAbsent(
+  "apps/mobile/src/components/RenderErrorBoundary.tsx",
+  [["Observe reportError", /Observe\.reportError|expo-observe/]],
+  "mobile-crash-reports",
+);
 expectAbsent(
   "apps/mobile/app.config.ts",
-  [["mobile OTLP tracing config", /api\.axiom\.co|EXPO_PUBLIC_OTLP_TRACES/]],
+  [
+    ["mobile OTLP tracing config", /api\.axiom\.co|EXPO_PUBLIC_OTLP_TRACES/],
+    ["upstream Expo OTA feed", /u\.expo\.dev|o\.expo\.dev|d763fcb8/],
+    ["upstream Expo owner", /owner:\s*["']pingdotgg["']/],
+  ],
+  "mobile-ota-config",
+);
+expectPresent(
+  "apps/mobile/app.config.ts",
+  /updates:\s*\{[\s\S]{0,120}?enabled:\s*false/,
+  "mobile-ota-config",
+  "disabled OTA updates",
+);
+expectPresent(
+  "apps/mobile/app.config.ts",
+  /observeEndpointUrl\s*=\s*["']https:\/\/observe\.invalid["']/,
   "mobile-tracing-config",
+  "non-resolving Observe endpoint",
 );
 expectAbsent(
   "apps/mobile/src/connection/platform.ts",
   [["mobile analytics capability", /AnalyticsDevice/]],
   "mobile-analytics-device",
 );
-pass("mobile crash reports, Axiom tracing defaults and analytics device capability are disabled");
+expectAbsent(
+  "apps/mobile-nitro/src/connection/platform.ts",
+  [["mobile analytics capability", /AnalyticsDevice/]],
+  "mobile-analytics-device",
+);
+expectAbsent(
+  "packages/client-runtime/src/platform/capabilities.ts",
+  [["analytics device capability", /AnalyticsDevice/]],
+  "mobile-analytics-device",
+);
+expectAbsent(
+  "apps/mobile/src/persistence/mobile-storage.ts",
+  [
+    [
+      "analytics device storage",
+      /ANALYTICS_DEVICE_ID_KEY|loadOrCreateAnalyticsDeviceId|t3code\.analytics\.device-id/,
+    ],
+  ],
+  "mobile-analytics-device",
+);
+expectAbsent(
+  "apps/mobile-nitro/Modules/T3Platform/ios/T3StartupPrefetch.swift",
+  [["native analytics query params", /clientSurface|clientDeviceType|clientOs|connectionMethod/]],
+  "mobile-native-analytics",
+);
+expectAbsent(
+  "apps/mobile-nitro/src/features/settings/AboutScreens.tsx",
+  [["no-op connection traces toggle", /Send connection traces|connection-traces/]],
+  "mobile-native-analytics",
+);
+expectAbsent(
+  "docs/user/telemetry.md",
+  [
+    [
+      "stale telemetry claims",
+      /ingest\.t3\.codes|anonymous-id|PostHog|api\.axiom\.co|Minimal.*Full/,
+    ],
+  ],
+  "docs-telemetry",
+);
+expectPresent(
+  "docs/user/telemetry.md",
+  /OpenTelemetry/,
+  "docs-telemetry",
+  "user OTLP export documentation",
+);
+pass(
+  "mobile OTA, crash reports, Axiom tracing defaults, analytics ids and device capabilities are disabled",
+);
+pass("telemetry documentation matches removed telemetry and preserves OTLP export");
 
 if (failures.length > 0) {
   console.error(

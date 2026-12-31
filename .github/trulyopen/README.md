@@ -63,7 +63,9 @@ jobs fetch source and release assets without credentials.
 If the agent, verification or any build fails, `notify_failure` opens (or comments on) an issue
 titled `trulyopen release failed: vX.Y.Z`. Scheduled runs skip that tag while the issue is open
 to avoid repeated agent/API spend; fix the problem, close the issue, and dispatch manually
-(`force: true` if a release already exists). A successful publish closes the matching issue.
+(`force: true` if a published release already exists). A leftover draft release from a partial
+publish is replaced automatically on the next attempt. A successful publish closes the matching
+issue.
 
 ## Notes
 
@@ -74,7 +76,9 @@ to avoid repeated agent/API spend; fix the problem, close the issue, and dispatc
   stops on inactivity.
 - The upstream tag is built with `release_channel: preview` to skip upstream signing
   requirements; macOS and Windows installers are therefore unsigned and carry no updater feed.
-  Desktop auto-updates are hard-disabled by the de-telemetry patch; CLI/server/SSH updates
-  resolve from this fork's `vX.Y.Z` releases via `CLI_RELEASE_REPOSITORY = "Wjq1024/t3code"`.
+  Desktop auto-updates are hard-disabled by the de-telemetry patch; CLI/server/SSH updates and
+  installers resolve from this fork's `vX.Y.Z` releases via
+  `CLI_RELEASE_REPOSITORY = "Wjq1024/t3code"`. Before publishing, the workflow retargets the
+  fork's `vX.Y.Z` tag to the verified source commit (fork clones inherit upstream tags).
 - T3 Connect / relay login is kept working by reading the public Clerk/relay identifiers from the
   upstream `.env.example` at build time.

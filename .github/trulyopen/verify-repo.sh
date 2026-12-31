@@ -13,16 +13,34 @@ node "$verify_script" --root .
   apps/web/src \
   apps/desktop/src \
   apps/mobile/src \
+  apps/mobile-nitro/src \
   packages/shared/src \
   packages/client-runtime/src \
-  packages/contracts/src
+  packages/contracts/src \
+  scripts \
+  apps/server/vite.config.ts \
+  apps/web/vite.config.ts
 node scripts/i18n-check.ts apps/web
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
 PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
   scripts/lib/public-config.test.ts \
   scripts/build-desktop-artifact.test.ts \
+  scripts/install.test.ts \
+  scripts/aur-release.test.ts \
   apps/web/src/lib/backgroundActivityReporter.test.ts \
+  apps/web/src/lib/bootError.test.ts \
   packages/shared/src/cliRelease.test.ts \
+  packages/client-runtime/src/authorization/remote.test.ts \
   apps/server/src/cli/update.test.ts \
-  apps/desktop/src/updates/DesktopUpdates.test.ts
+  apps/server/src/cloud/servicePreflight.test.ts \
+  apps/server/src/provider/ModelManifest.test.ts \
+  apps/server/src/serverSettings.test.ts \
+  apps/server/src/policy/policyTemplates.test.ts \
+  apps/desktop/src/updates/DesktopUpdates.test.ts \
+  apps/mobile/app.config.test.ts \
+  apps/mobile/src/features/settings/environment-maintenance.test.ts \
+  apps/mobile/src/features/observability/tracing.test.ts \
+  apps/mobile/src/persistence/mobile-storage.test.ts \
+  apps/mobile/src/features/cloud/linkEnvironment.test.ts \
+  apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts

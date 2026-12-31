@@ -270,8 +270,8 @@ jobs:
             echo "::error::Missing agent configuration: ${missing[*]}. See .github/trulyopen/README.md."
             exit 1
           fi
-          if [[ ! "${AGENT_BASE_URL}" =~ ^https?://[^[:space:]]+$ ]]; then
-            echo "::error::vars.TRULYOPEN_AGENT_BASE_URL must be an http(s) URL."
+          if [[ ! "${AGENT_BASE_URL}" =~ ^https://[^/@[:space:]]+(/[^[:space:]]*)?$ ]]; then
+            echo "::error::vars.TRULYOPEN_AGENT_BASE_URL must be an https URL without credentials."
             exit 1
           fi
           if [[ ! "${AGENT_MODEL}" =~ ^[A-Za-z0-9._:/-]+$ ]]; then
@@ -401,7 +401,9 @@ jobs:
           Rules:
           - Conventions in the task specification override upstream contributor instructions.
           - Never edit .github/**, .env.example, the root package.json, pnpm-lock.yaml, or
-            scripts outside scripts/lib/public-config*.ts and scripts/build-desktop-artifact.ts.
+            scripts outside scripts/lib/public-config*.ts, scripts/build-desktop-artifact*.ts,
+            scripts/install.{sh,ps1,test.ts}, scripts/npm-launcher/t3.mjs and
+            scripts/aur-release.test.ts.
           - Do not commit, push, amend, or change git history; leave your edits in the working tree.
           - Do not ask questions; make reasonable decisions and finish the task.
           When done, reply with a short summary of the changes and verification results.
@@ -448,7 +450,7 @@ jobs:
             cat "$RUNNER_TEMP/trulyopen/verify.log"
             repair="$RUNNER_TEMP/trulyopen/repair.md"
             {
-              echo "Your changes failed the required verification. Fix every failure below while keeping all requirements in $RUNNER_TEMP/trulyopen/DE-TELEMETRY.md satisfied. Do not edit .github/**, .env.example, the root package.json, pnpm-lock.yaml, or scripts outside scripts/lib/public-config*.ts and scripts/build-desktop-artifact.ts. Do not commit or push."
+              echo "Your changes failed the required verification. Fix every failure below while keeping all requirements in $RUNNER_TEMP/trulyopen/DE-TELEMETRY.md satisfied. Do not edit .github/**, .env.example, the root package.json, pnpm-lock.yaml, or scripts outside scripts/lib/public-config*.ts, scripts/build-desktop-artifact*.ts, scripts/install.{sh,ps1,test.ts}, scripts/npm-launcher/t3.mjs and scripts/aur-release.test.ts. Do not commit or push."
               echo
               echo '```'
               tail -c 30000 "$RUNNER_TEMP/trulyopen/verify.log"
@@ -468,7 +470,8 @@ jobs:
           fi
           git add -A
           changed="$(git diff --cached --name-only)"
-          forbidden="$(printf '%s\n' "$changed" | grep -vE '^scripts/(lib/public-config(\.test)?\.ts|build-desktop-artifact\.ts)$' | grep -E '^(\.github/|\.env\.example$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|scripts/|\.repos/)' || true)"
+          allowed_scripts='^scripts/(lib/public-config(\.test)?\.ts|build-desktop-artifact(\.test)?\.ts|install\.(sh|ps1|test\.ts)|npm-launcher/t3\.mjs|aur-release\.test\.ts)$'
+          forbidden="$(printf '%s\n' "$changed" | grep -vE "$allowed_scripts" | grep -E '^(\.github/|\.env\.example$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|scripts/|\.repos/)' || true)"
           if [[ -n "$forbidden" ]]; then
             echo "::error::The agent modified protected paths:"
             printf '%s\n' "$forbidden"
@@ -922,29 +925,36 @@ jobs:
           FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
-          release_probe="$(gh api --include "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>/dev/null || true)"
-          release_status="$(printf '%s\n' "$release_probe" | awk 'NR==1 {print $2}' | tr -d '\r')"
-          case "$release_status" in
-            200)
-              if [[ "$FORCE" != "true" ]]; then
-                echo "::error::Release ${RELEASE_TAG} already exists in ${GITHUB_REPOSITORY}."
-                exit 1
-              fi
-              echo "Replacing existing release ${RELEASE_TAG}."
-              gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-              ;;
-            404) ;;
-            *)
-              echo "::error::Could not check existing release ${RELEASE_TAG} (HTTP ${release_status:-unknown})."
+          existing_release="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq -sr --arg tag "${RELEASE_TAG}" 'add | map(select(.tag_name == $tag)) | first // empty | [.id, (.draft | tostring)] | @tsv')"
+          if [[ -n "${existing_release}" ]]; then
+            IFS=$'\t' read -r existing_id is_draft <<< "${existing_release}"
+            if [[ "${is_draft}" == "true" ]]; then
+              echo "Replacing leftover draft release ${RELEASE_TAG}."
+            elif [[ "${FORCE}" != "true" ]]; then
+              echo "::error::Release ${RELEASE_TAG} already exists in ${GITHUB_REPOSITORY}."
               exit 1
-              ;;
-          esac
+            else
+              echo "Replacing existing release ${RELEASE_TAG}."
+            fi
+            gh release delete "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --yes
+          fi
+          # The fork inherits upstream tags; make sure the release tag points at the verified source.
+          tag_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq '.sha' 2>/dev/null || true)"
+          if [[ -n "${tag_commit}" && "${tag_commit}" != "${SOURCE_SHA}" ]]; then
+            echo "Retargeting tag ${RELEASE_TAG} from ${tag_commit} to ${SOURCE_SHA}."
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}"
+          fi
           gh release create "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
             --target "$SOURCE_SHA" \
             --title "T3 Code ${VERSION} (trulyopen)" \
             --notes-file release-notes.md
+          created_tag="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq '.sha')"
+          if [[ "${created_tag}" != "${SOURCE_SHA}" ]]; then
+            echo "::error::Release tag ${RELEASE_TAG} points at ${created_tag}, expected ${SOURCE_SHA}."
+            exit 1
+          fi
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" release-assets/* --clobber
           asset_count="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
           file_count="$(find release-assets -maxdepth 1 -type f | wc -l | tr -d ' ')"

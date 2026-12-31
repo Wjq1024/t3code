@@ -148,6 +148,36 @@ Reference approach that satisfies the gates:
   (`buildConfig.publish = null`; only the local `mockUpdates` generic server may set one).
   Remove the now-unused `resolveGitHubPublishConfig` and `isDesktopPreviewVersion` helpers so no
   `app-update.yml` feed is written into packaged builds.
+- `apps/mobile/app.config.ts`: disable mobile OTA updates (`updates.enabled: false`,
+  `checkAutomatically: "NEVER"`) and remove the upstream `u.expo.dev` URL, upstream
+  `owner: "pingdotgg"` and `extra.eas.projectId`. Set the compiled Observe endpoint constant to
+  `https://observe.invalid` (never derive it from `T3CODE_RELAY_URL`).
+- `apps/mobile/src/features/observability/observe.ts`: configure Observe with both
+  `dispatchingEnabled: false` and `errorHandlingEnabled: false`; keep `crashReportingAvailable`
+  false. Remove `Observe.reportError` and the `expo-observe` import from
+  `apps/mobile/src/components/RenderErrorBoundary.tsx`.
+
+### 4b. Mobile client identity and telemetry defaults are removed
+
+- `apps/mobile/src/persistence/mobile-storage.ts`: remove `ANALYTICS_DEVICE_ID_KEY` and
+  `loadOrCreateAnalyticsDeviceId` (keep agent-awareness device id); remove stale mocks in
+  `linkEnvironment.test.ts` and `remoteRegistration.test.ts`.
+- `packages/client-runtime/src/platform/capabilities.ts`: remove the `AnalyticsDevice`
+  capability and its test-only `provideService` usages in
+  `packages/client-runtime/src/authorization/remote.test.ts`.
+- `apps/mobile-nitro/src/connection/platform.ts`: remove the `ClientCapabilities.AnalyticsDevice`
+  context entry.
+- `apps/mobile-nitro/Modules/T3Platform/ios/T3StartupPrefetch.swift`: remove the
+  `clientSurface`, `clientDeviceType`, `clientOs` and `connectionMethod` query items from
+  `directWebSocketUrl` and stop requiring `connectionMethod` in `webSocketMatchKey` (keep
+  `orchestrationProtocol`, `frameParts` and `ackWindow`).
+- `apps/mobile-nitro/src/features/settings/AboutScreens.tsx`: remove the no-op "Send
+  connection traces" diagnostics toggle and its unused preferences import.
+- `packages/contracts/src/settings.ts`: set `DEFAULT_TELEMETRY_TIER = "off"`.
+- `apps/server/src/environment/ServerEnvironment.ts`: set `telemetryTiers: false`.
+- `apps/server/src/policy/policyTemplates.ts`: make the Telemetry policy help text say the
+  policy is ignored in the trulyopen fork (keep the registry value for GPO compatibility).
+- Update `apps/server/src/serverSettings.test.ts` to expect `"off"` for the missing-file default.
 
 ### 5. Fork release downloads and CLI/server updates
 
@@ -164,13 +194,39 @@ releases, never upstream `pingdotgg/t3code`:
   `https://github.com/Wjq1024/t3code/releases`.
 - `apps/web/src/branding.ts`: point `DESKTOP_DOWNLOAD_URL` at
   `https://github.com/Wjq1024/t3code/releases/latest`.
+- `scripts/install.sh`, `scripts/install.ps1`, `scripts/npm-launcher/t3.mjs`: set the repository
+  to `Wjq1024/t3code`, point desktop links at the fork releases and update comments/help text.
+  Update `scripts/install.test.ts` fixture paths to `/Wjq1024/t3code/...`.
+- Product install/download links must never send users to upstream `t3.codes` installers or
+  `pingdotgg/t3code`: use
+  `https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh` /
+  `install.ps1` in `apps/web/src/components/InstallT3Commands.tsx`,
+  `apps/server/src/cli/install.ts`, `apps/server/src/cloud/servicePreflight.ts` (and its test)
+  and `packages/ssh/src/tunnel.ts`; point `apps/web/src/lib/bootError.ts` download and issue
+  URLs at `https://github.com/Wjq1024/t3code/...`.
+- `apps/server/src/provider/ModelManifest.ts`: point `MODEL_MANIFEST_URL` at
+  `https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/apps/server/src/provider/model-manifest.json`.
+- `packaging/aur/scripts/release.sh` and both `packaging/aur/*/PKGBUILD` files: use
+  `Wjq1024/t3code` for release API, LICENSE and AppImage URLs; update
+  `scripts/aur-release.test.ts`.
+- `docs/user/telemetry.md`: replace the upstream telemetry/data-sending documentation with a
+  short trulyopen privacy note (no product telemetry, no anonymous install ID, local diagnostics
+  and opt-in user OpenTelemetry export preserved, keeping the
+  `#export-diagnostics-to-your-own-opentelemetry-receiver` heading). Update the stale telemetry
+  paragraph in `docs/user/faq.md`, the telemetry link in `docs/user/README.md`, and the
+  `telemetry` policy note in `docs/user/managed-policy.md`. Do not leave `ingest.t3.codes`,
+  `anonymous-id`, `PostHog`, `api.axiom.co` or Off/Minimal/Full level claims in
+  `docs/user/telemetry.md`.
 
 The workflow publishes fork releases under the same `vX.Y.Z` tag as upstream, so version-based
 archive URLs (`/releases/download/vX.Y.Z/t3-X.Y.Z-<platform>.tar.gz` plus `SHA256SUMS`) resolve
 to the fork's own telemetry-free CLI archives. Update upstream tests that assert the old
 `pingdotgg/t3code` repository, publish feed or mock-update behavior (for example
-`apps/server/src/cli/update.test.ts`, `scripts/build-desktop-artifact.test.ts` and
-`apps/desktop/src/updates/DesktopUpdates.test.ts`) to expect the fork behavior.
+`apps/server/src/cli/update.test.ts`, `scripts/build-desktop-artifact.test.ts`,
+`apps/desktop/src/updates/DesktopUpdates.test.ts`,
+`apps/mobile/src/features/settings/environment-maintenance.test.ts` and
+`apps/mobile/src/features/observability/tracing.test.ts` — the mobile tracing test must expect
+no HTTP fetch) to expect the fork behavior.
 
 ### 6. Keep these working (do not remove)
 
@@ -198,6 +254,10 @@ format check tell you which files need it).
 ### 8. Hard constraints
 
 - Never edit `.github/trulyopen/**`, `.github/workflows/**` or `.repos/**`.
+- Never edit `.env.example`, the root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
+  or scripts outside this exact allowlist: `scripts/lib/public-config*.ts`,
+  `scripts/build-desktop-artifact*.ts`, `scripts/install.{sh,ps1,test.ts}`,
+  `scripts/npm-launcher/t3.mjs`, `scripts/aur-release.test.ts`.
 - Never add network calls, analytics endpoints, publish config, or weaken verification.
 - Keep the diff scoped to the items above; do not reformat unrelated files or rewrite docs.
 - Do not modify `.github/trulyopen/verify.mjs`, the workflow files, or the agent configuration.
@@ -216,11 +276,31 @@ If the script path is unavailable, run the same steps manually:
 
 ```bash
 node "$TRULYOPEN_VERIFY_SCRIPT" --root .
-./node_modules/.bin/vp run check apps/server/src apps/web/src apps/desktop/src apps/mobile/src packages/shared/src packages/client-runtime/src packages/contracts/src
+./node_modules/.bin/vp run check apps/server/src apps/web/src apps/desktop/src apps/mobile/src apps/mobile-nitro/src packages/shared/src packages/client-runtime/src packages/contracts/src scripts apps/server/vite.config.ts apps/web/vite.config.ts
 node scripts/i18n-check.ts apps/web
 node scripts/knip-check.ts
 ./node_modules/.bin/vp fmt --check
-PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run scripts/lib/public-config.test.ts scripts/build-desktop-artifact.test.ts apps/web/src/lib/backgroundActivityReporter.test.ts packages/shared/src/cliRelease.test.ts apps/server/src/cli/update.test.ts apps/desktop/src/updates/DesktopUpdates.test.ts
+PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/vp test run \
+  scripts/lib/public-config.test.ts \
+  scripts/build-desktop-artifact.test.ts \
+  scripts/install.test.ts \
+  scripts/aur-release.test.ts \
+  apps/web/src/lib/backgroundActivityReporter.test.ts \
+  apps/web/src/lib/bootError.test.ts \
+  packages/shared/src/cliRelease.test.ts \
+  packages/client-runtime/src/authorization/remote.test.ts \
+  apps/server/src/cli/update.test.ts \
+  apps/server/src/cloud/servicePreflight.test.ts \
+  apps/server/src/provider/ModelManifest.test.ts \
+  apps/server/src/serverSettings.test.ts \
+  apps/server/src/policy/policyTemplates.test.ts \
+  apps/desktop/src/updates/DesktopUpdates.test.ts \
+  apps/mobile/app.config.test.ts \
+  apps/mobile/src/features/settings/environment-maintenance.test.ts \
+  apps/mobile/src/features/observability/tracing.test.ts \
+  apps/mobile/src/persistence/mobile-storage.test.ts \
+  apps/mobile/src/features/cloud/linkEnvironment.test.ts \
+  apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
 ```
 
 If a check reports formatting, run `./node_modules/.bin/vp fmt <files-it-listed>` and re-run.
