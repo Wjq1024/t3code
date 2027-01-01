@@ -83,6 +83,9 @@ permissions:
   actions: read
   contents: read
 
+env:
+  UPSTREAM_REPOSITORY: pingdotgg/t3code
+
 jobs:
   round:
     name: Audit round ${{ inputs.round }}

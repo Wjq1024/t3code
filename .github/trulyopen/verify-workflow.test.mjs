@@ -189,6 +189,10 @@ NodeTest.test(
       "audit round workflow must only be triggered by workflow_call",
     );
     expectRoundError(
+      mutate("env:\n  UPSTREAM_REPOSITORY: pingdotgg/t3code\n\n", "", baseRoundWorkflow),
+      "audit round workflow must define UPSTREAM_REPOSITORY for upstream fetches",
+    );
+    expectRoundError(
       mutate(
         "    secrets:\n      TRULYOPEN_AGENT_API_KEY:\n        required: true\n    outputs:",
         "    secrets:\n      TRULYOPEN_AGENT_API_KEY:\n        required: true\n      EXTRA:\n        required: false\n    outputs:",

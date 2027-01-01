@@ -209,6 +209,12 @@ export function validateRoundWorkflowText(text) {
     text.split("jobs:")[0],
     /permissions:\s*\n  actions:\s*read\s*\n  contents:\s*read/,
   );
+  requirePattern(
+    errors,
+    "audit round workflow must define UPSTREAM_REPOSITORY for upstream fetches",
+    text.split("jobs:")[0],
+    /^env:\s*\n  UPSTREAM_REPOSITORY:\s*pingdotgg\/t3code\s*$/m,
+  );
   const round = jobBlock(text, "round");
   if (!round) {
     errors.push("audit round job is missing");
