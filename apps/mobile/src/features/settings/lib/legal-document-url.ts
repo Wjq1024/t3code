@@ -1,5 +1,4 @@
-const DEFAULT_LEGAL_DOCUMENT_BASE_URL =
-  "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages";
+const DEFAULT_LEGAL_DOCUMENT_BASE_URL = "https://wjq1024.github.io";
 
 function resolveLegalDocumentBaseUrl(override: string | undefined): URL {
   try {
@@ -25,10 +24,10 @@ function legalDocumentUrl(path: string): string {
   return new URL(path, LEGAL_DOCUMENT_BASE_URL).toString();
 }
 
-const PRIVACY_POLICY_URL = legalDocumentUrl("privacy-policy.astro");
-const SECURITY_POLICY_URL = legalDocumentUrl("security-policy.astro");
-const TERMS_OF_SERVICE_URL = legalDocumentUrl("terms-of-service.astro");
-export const LEGAL_URL = legalDocumentUrl("legal.astro");
+const PRIVACY_POLICY_URL = legalDocumentUrl("privacy-policy");
+const SECURITY_POLICY_URL = legalDocumentUrl("security-policy");
+const TERMS_OF_SERVICE_URL = legalDocumentUrl("terms-of-service");
+export const LEGAL_URL = legalDocumentUrl("legal");
 
 const ALLOWED_LEGAL_DOCUMENT_URLS = [
   LEGAL_URL,

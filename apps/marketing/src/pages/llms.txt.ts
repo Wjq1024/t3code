@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 
-import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "../lib/site";
+import { GITHUB_REPOSITORY_URL } from "../lib/site";
 import { absoluteUrl, SITE_TAGLINE } from "../lib/seo";
 
 // https://llmstxt.org: a plain index that tells AI agents which domain and links are official.
@@ -18,14 +18,14 @@ The trulyopen fork publishes its telemetry-free desktop and CLI builds only from
 - [Web app](https://app.t3.codes): connect to a T3 Code server from a browser
 - [Source code](${GITHUB_REPOSITORY_URL}): the MIT-licensed fork repository
 - [Releases](${GITHUB_REPOSITORY_URL}/releases): fork release builds and changelogs
-- [iOS app (upstream telemetry-enabled build)](${IOS_APP_STORE_URL})
-- [Android app (upstream telemetry-enabled build)](${ANDROID_PLAY_STORE_URL})
+
+Mobile apps: this fork publishes no mobile app builds. The upstream App Store and Google Play apps are upstream builds that retain upstream telemetry and are not fork builds.
 
 ## Policies
 
-- [Security policy](${GITHUB_REPOSITORY_URL}/blob/trulyopen/apps/marketing/src/pages/security-policy.astro)
-- [Privacy policy](${GITHUB_REPOSITORY_URL}/blob/trulyopen/apps/marketing/src/pages/privacy-policy.astro)
-- [Terms of service](${GITHUB_REPOSITORY_URL}/blob/trulyopen/apps/marketing/src/pages/terms-of-service.astro)
+- [Security policy](${absoluteUrl("/security-policy")})
+- [Privacy policy](${absoluteUrl("/privacy-policy")})
+- [Terms of service](${absoluteUrl("/terms-of-service")})
 `;
   return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 };

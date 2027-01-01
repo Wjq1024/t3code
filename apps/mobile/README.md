@@ -1,7 +1,7 @@
 # T3 Code Mobile
 
 > [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+> This fork publishes no mobile app builds. See [Mobile app](../../docs/user/install.md#mobile-app) for the upstream telemetry warning. This guide covers building it from source.
 
 ## Quickstart
 
@@ -144,9 +144,15 @@ The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin.
 
 ## EAS Builds
 
-Preview and production variants use Expo fingerprinting so OTA updates only reach binaries with matching native dependencies, config plugins, and patches. CI uses the `preview:dev` profile to reuse a compatible native build when possible.
+This fork publishes no mobile app builds and disables over-the-air updates in `app.config.ts`
+(`updates.enabled: false`, `checkAutomatically: "NEVER"`). The EAS profiles below are for local,
+development, or upstream-style builds only; fork binaries never check for or apply OTA updates.
 
-The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
+Preview and production variants use Expo fingerprinting for local builds so native dependencies,
+config plugins, and patches match the binary. The development variant uses `appVersion` to avoid
+recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can
+override either default; changing the runtime policy requires a native rebuild. An existing dev
+client can still load local Metro bundles.
 
 For preview or production EAS environments, set `T3CODE_CLERK_PUBLISHABLE_KEY`,
 `T3CODE_CLERK_JWT_TEMPLATE`, and `T3CODE_RELAY_URL`

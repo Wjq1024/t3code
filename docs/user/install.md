@@ -64,7 +64,7 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-This fork does not publish its own mobile app builds. The upstream [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) and [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code) listings (also shown in **Settings → About → Mobile app**) are upstream builds that retain upstream telemetry. Use them only if you accept that. A phone connects to a server on another machine via [remote access](./remote-access.md).
+This fork does not publish its own mobile app builds. The upstream App Store and Google Play listings are upstream builds that retain upstream telemetry; **Settings → About → Mobile app** only warns about them. Use them only if you accept that. A phone connects to a server on another machine via [remote access](./remote-access.md).
 
 - The fork publishes stable CLI and desktop releases only; there are no fork nightly or Android beta builds.
 - If an upstream mobile build crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.

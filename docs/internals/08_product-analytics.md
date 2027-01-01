@@ -8,8 +8,8 @@ tracing and mobile crash reporting from the shipped product.
   `configuredTier: "off"`, `record` and `recordError` return `false`, and `setTier` fails with
   `TelemetryLockedError`.
 - There is no ingest host, HTTP client, event queue, startup heartbeat, anonymous install ID
-  file, owner tracking or telemetry UI. Upgraded installs best-effort delete legacy local
-  telemetry identifiers.
+  file, owner tracking or telemetry UI. Upgraded installs may retain legacy local telemetry
+  identifiers until cleared; the fork does not read or send them.
 - Agent feedback stays local on the machine running the server. The feedback UI and card only
   show and store reports locally; no upload transport is wired.
 - Relay routing for T3 Connect remains, but relay tracing and mobile telemetry forwarding are

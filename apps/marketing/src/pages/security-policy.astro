@@ -1,5 +1,6 @@
 ---
 import LegalPage from "../components/LegalPage.astro";
+import { SITE_ORIGIN } from "../lib/seo";
 
 const sections = [
   ["introduction", "Introduction"],
@@ -14,9 +15,9 @@ const sections = [
 
 <LegalPage
   title="Security Policy | T3 Code"
-  description="How to report security issues in T3 Code and how T3 Tools approaches product security."
+  description="How to report security issues in the trulyopen T3 Code fork and how T3 Tools approaches product security."
   heading="T3 Code Security Policy"
-  lede="Security is a shared responsibility. This policy explains how to report a vulnerability, how we protect T3 Tools-operated services, and how you can secure the environments and providers you connect to T3 Code."
+  lede="Security is a shared responsibility. This policy explains how to report a vulnerability in the trulyopen fork's T3 Code desktop, web, and command-line builds, how we protect T3 Tools-operated services such as T3 Connect, and how you can secure the environments and providers you connect to T3 Code."
   effectiveDate="2026-11-06"
   lastUpdated="2026-11-06"
   sections={sections}
@@ -26,11 +27,12 @@ const sections = [
     <h2>Introduction</h2>
     <p>
       This Security Policy describes the vulnerability-reporting process and security practices for
-      the T3 Code desktop and mobile applications, the hosted application at{" "}<a
-        href="https://app.t3.codes">https://app.t3.codes</a
-      >, the optional T3 Connect service, and the T3 Code website at{" "}<a href="https://t3.codes"
-        >https://t3.codes</a
-      >.
+      the trulyopen fork's T3 Code desktop, web, and command-line builds, the hosted T3 Code web
+      application at{" "}<a href="https://app.t3.codes">https://app.t3.codes</a> when used with T3
+      Connect, and the optional T3 Connect service (together, the “Services”), as well as the
+      fork's marketing and documentation website at{" "}<a href={SITE_ORIGIN}>{SITE_ORIGIN}</a>
+      (the “Site”). This fork publishes no mobile app builds; upstream iOS and Android apps are
+      separate upstream builds that retain upstream telemetry and are outside this fork's scope.
     </p>
     <p>
       T3 Code connects software running on your devices and in environments you control with

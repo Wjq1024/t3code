@@ -1,5 +1,6 @@
 ---
 import LegalPage from "../components/LegalPage.astro";
+import { SITE_ORIGIN } from "../lib/seo";
 
 const sections = [
   ["introduction", "Introduction"],
@@ -27,9 +28,9 @@ const sections = [
 
 <LegalPage
   title="Terms of Service | T3 Code"
-  description="The terms that govern your use of T3 Code, app.t3.codes, T3 Connect, and t3.codes."
+  description="The terms that govern your use of the trulyopen T3 Code fork, T3 Connect, and the fork site."
   heading="T3 Code Terms of Service"
-  lede="These Terms govern your use of T3 Code, including its desktop, mobile, and hosted applications, the optional T3 Connect service, and the t3.codes website."
+  lede="These Terms govern your use of the trulyopen fork of T3 Code, including its desktop, web, and command-line builds, the optional T3 Connect service, and the fork's marketing and documentation site."
   effectiveDate="2026-07-15"
   lastUpdated="2026-07-15"
   sections={sections}
@@ -39,11 +40,13 @@ const sections = [
     <h2>Introduction</h2>
     <p>
       These Terms of Service (the “Terms”) are a binding agreement between you and T3 Tools, Inc.
-      (“T3 Tools,” “we,” “us,” or “our”). They govern your access to and use of the T3 Code desktop
-      and mobile applications, the hosted T3 Code application at{" "}<a href="https://app.t3.codes"
-        >https://app.t3.codes</a
-      >, and the optional T3 Connect service (together, the “Services”), as well as the T3 Code
-      marketing website at{" "}<a href="https://t3.codes">https://t3.codes</a> (the “Site”).
+      (“T3 Tools,” “we,” “us,” or “our”). They govern your access to and use of the trulyopen
+      fork's T3 Code desktop, web, and command-line builds, the hosted T3 Code web application at{" "}
+      <a href="https://app.t3.codes">https://app.t3.codes</a> when used with T3 Connect, and the
+      optional T3 Connect service (together, the “Services”), as well as the fork's marketing and
+      documentation website at{" "}<a href={SITE_ORIGIN}>{SITE_ORIGIN}</a> (the “Site”). This fork
+      publishes no mobile app builds; the upstream iOS and Android apps are separate upstream
+      builds that retain upstream telemetry and are not governed by these Terms.
     </p>
     <p>
       By accessing or using the Site or Services, you agree to these Terms. If you use the Services

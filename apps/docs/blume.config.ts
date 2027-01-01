@@ -55,18 +55,9 @@ export default defineConfig({
       { label: "GitHub", href: "https://github.com/Wjq1024/t3code" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
       { label: "Download", href: "https://github.com/Wjq1024/t3code/releases/latest" },
-      {
-        label: "Terms",
-        href: "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/terms-of-service.astro",
-      },
-      {
-        label: "Privacy",
-        href: "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/privacy-policy.astro",
-      },
-      {
-        label: "Security",
-        href: "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/security-policy.astro",
-      },
+      { label: "Terms", href: `${siteOrigin}/terms-of-service` },
+      { label: "Privacy", href: `${siteOrigin}/privacy-policy` },
+      { label: "Security", href: `${siteOrigin}/security-policy` },
     ],
   },
   ai: { openInChat: false },

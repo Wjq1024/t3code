@@ -4,7 +4,6 @@ import { Image } from "astro:assets";
 import iconStable from "../../assets/icon.webp";
 import Layout from "../../layouts/Layout.astro";
 import { RELEASES_URL } from "../../lib/releases";
-import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "../../lib/site";
 import { breadcrumbJsonLd, softwareJsonLd } from "../../lib/seo";
 import { messagesFor } from "../../i18n";
 import { localeStaticPaths, localizedHref, templateParts } from "../../i18n/locales";
@@ -139,18 +138,18 @@ const imageProps = {
           <h2 class="platform-name">{t.mobile}</h2>
         </div>
         <div class="download-cards">
-          <a class="download-card" href={IOS_APP_STORE_URL} target="_blank" rel="noopener noreferrer">
+          <div class="download-card">
             <span class="card-text">
               <span class="card-arch">{t.iphoneIpad}</span>
-              <span class="card-format">App Store (upstream build)</span>
+              <span class="card-format">App Store (upstream telemetry-enabled build)</span>
             </span>
-          </a>
-          <a class="download-card" href={ANDROID_PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">
+          </div>
+          <div class="download-card">
             <span class="card-text">
               <span class="card-arch">Android</span>
-              <span class="card-format">Google Play (upstream build)</span>
+              <span class="card-format">Google Play (upstream telemetry-enabled build)</span>
             </span>
-          </a>
+          </div>
         </div>
         <p class="mobile-warning">{t.mobileStoreWarning}</p>
       </section>
@@ -162,7 +161,6 @@ const imageProps = {
         </div>
         <code class="cli-line cli-line--stable">curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | sh</code>
         <code class="cli-line cli-line--stable">irm https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.ps1 | iex</code>
-        <p class="cli-note">{t.tryOnce}</p>
         <code class="cli-line cli-line--stable">See the fork Releases for the latest verified CLI archive</code>
       </section>
     </div>
@@ -202,7 +200,7 @@ const imageProps = {
   const versionLabel = document.getElementById("version-label")!;
   const changelogLink = document.getElementById("changelog-link") as HTMLAnchorElement;
   const releasesPageLink = document.getElementById("releases-page-link") as HTMLAnchorElement;
-  // Only release-asset links; mobile store cards have no data-asset and keep their href.
+  // Only release-asset links; mobile warning cards are non-clickable and have no data-asset.
   const cards = page.querySelectorAll<HTMLAnchorElement>("a[data-asset]");
   const loadLatestRelease = createLatestReleaseLoader();
 

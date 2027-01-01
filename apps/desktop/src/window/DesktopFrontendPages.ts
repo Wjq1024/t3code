@@ -10,8 +10,7 @@ import unavailableTemplate from "./frontendUnavailable.html?raw";
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
 export const GUIDE =
   "https://github.com/Wjq1024/t3code/blob/trulyopen/docs/user/custom-frontends.md";
-export const TERMS =
-  "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/terms-of-service.astro";
+export const TERMS = "https://wjq1024.github.io/terms-of-service";
 
 export function pickerHtml(source: string, error?: string) {
   return renderHtml(pickerTemplate, {

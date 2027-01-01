@@ -16,7 +16,10 @@ release pipeline.
   `skip_agent` and `source_ref` (audit an existing candidate and still run the full audit loop),
   `force` (replace a published `vX.Y.Z` release after a full audit and verification),
   `audit_rounds` (5 to 10; defaults to 5; extra rounds run automatically up to the 15-round cap
-  until a clean round), `model`, and `variant`.
+  until a clean round or the exhausted terminal), `resume_run_id` (optional numeric ID of a
+  completed `trulyopen-release.yml` run in this repository; resumes from its highest validated
+  contiguous state/report artifacts, skips the initial agent and already completed rounds, and
+  never falls back to a fresh run), `model`, and `variant`.
 - **No scheduled trigger:** GitHub disables scheduled workflows on forks, so run it manually or
   dispatch it from an external scheduler with the GitHub REST dispatch API.
 - **No nightly or preview channel:** This fork does not publish nightly desktop builds, nightly
@@ -26,10 +29,15 @@ release pipeline.
 
 ## Critical release invariants
 
-- **Audit gate:** At least 5 independent audit rounds (dimensions A/B/C/D) must complete. The last
-  round must be clean on the final candidate commit, and the audited SHA must equal the source SHA
-  that is verified, built, and published. Any commit or source change after the last audited SHA
-  invalidates the run.
+- **Audit gate:** At least 5 independent audit rounds (dimensions A/B/C/D) must complete. The audit
+  may end in either a clean final round on the final candidate commit or, when the configured
+  maximum round count is reached with real findings after complete repair, verification, commit,
+  and state recording, an explicit exhausted terminal (`audit_status=exhausted`, `exhausted=true`,
+  `passed=false`, `release_eligible=true`, `clean_round=null`, `clean_sha=null`). In both cases the
+  audited SHA must equal the source SHA that is verified, built, and published. Any commit or
+  source change after the last audited SHA invalidates the run. Report, verification,
+  infrastructure, and incomplete-state failures remain fail-closed and are never converted to
+  exhausted.
 - **Protected paths and audit loop:** Candidate edits must stay within the allowlist in
   `DE-TELEMETRY.md`. The workflow rejects protected-path or history changes, reruns the static and
   dynamic verification suites on the final candidate in a clean checkout, and fails closed on
@@ -69,13 +77,14 @@ release pipeline.
 
 ## T3 Connect relay deployment
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See
-[infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets.
-Keep `.env.example` in sync with `production` public identifiers so preview builds work off
-non-`main` branches. After editing a secret/variable, manually run **Deploy T3 Connect relay** (with
-`force` unchecked).
-
-Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up on unlabel/close).
+The upstream `.github/workflows/deploy-relay.yml` workflow is gated to `pingdotgg/t3code` and does
+not deploy from this fork. Fork operators deploy or self-host the relay manually with
+`vp run --filter t3code-relay deploy`; see
+[infra/relay/README.md](../../infra/relay/README.md#deployment) and its
+[Deployment CI](../../infra/relay/README.md#deployment-ci) section for required variables and
+secrets. Keep public relay settings in `production`/`production`-like environments in sync
+manually when self-hosting. The upstream relay preview workflow (`relay:preview`) is likewise not
+part of the fork release pipeline.
 
 ### Managed tunnel cleanup rollout
 
@@ -114,9 +123,12 @@ build time.
 
 1. Dispatch **TrulyOpen release** from the fork's Actions tab with the desired stable upstream tag
    and at least 5 audit rounds (or `skip_agent` with `source_ref=trulyopen` for an already prepared
-   candidate).
-2. Confirm at least 5 audit rounds complete with a clean final round whose audited SHA matches the
-   verified source SHA, and that the clean verification and push jobs succeed.
+   candidate). To continue a failed or interrupted run from retained artifacts, supply
+   `resume_run_id` with a completed run ID for this repository instead of starting over.
+2. Confirm at least 5 audit rounds complete and that the audit gate is satisfied either by a clean
+   final round or by the explicit exhausted terminal state at the configured maximum; in both cases
+   the audited SHA must match the verified source SHA, and the clean verification and push jobs must
+   succeed.
 3. Confirm the fork's `vX.Y.Z` GitHub release is published with desktop installers, CLI archives,
    and `SHA256SUMS`, and with no updater metadata assets.
 4. Smoke-test the published artifacts: desktop launch, CLI install/update, T3 Connect login, and a

@@ -101,7 +101,7 @@ vp run --filter t3code-relay deploy
 ```
 
 The stack provisions the Cloudflare Worker and queues, managed endpoint resources, database
-connectivity, and relay tracing resources. Copy [`infra/relay/.env.example`](./.env.example) to
+connectivity, and relay operational tracing resources. Copy [`infra/relay/.env.example`](./.env.example) to
 `infra/relay/.env` and fill in the deployment-specific values before deploying. Alchemy loads that
 file from the relay directory. Runtime secrets include Clerk, APNs, and optional FCM credentials. Set
 `APNS_ENABLED=false` for an Android-only development deployment without Apple credentials. Production adopts
@@ -132,22 +132,27 @@ DNS-safe sanitization as Alchemy physical resource names, so `prod` uses
 `<stage>-<digest>.<RELAY_TUNNEL_ZONE_NAME>`. `RELAY_DOMAIN` remains available as an explicit API
 domain override.
 
-The stack's `PublishClientConfig` action ([`src/clientConfig.ts`](./src/clientConfig.ts)) writes the
-deployed relay URL and tracing configuration into the repository-root `.env`, so subsequent source
-builds point at the relay that was just deployed without copying values manually. It runs only when
-one of those outputs changed, and `T3CODE_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
+The stack's `PublishClientConfig` action ([`src/clientConfig.ts`](./src/clientConfig.ts)) writes only
+the deployed relay URL (`T3CODE_RELAY_URL`) into the repository-root `.env`, so subsequent source
+builds point at the relay that was just deployed without copying values manually. It no longer
+writes any tracing/OTLP configuration. It runs only when that output changed, and
+`T3CODE_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
 
 ### Deployment CI
 
-The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` plans
-the `prod` stage on every push to `main`; when Alchemy detects changes (or `force` is set on
-`workflow_dispatch`), it deploys the persistent `staging` stage (using the un-gated `relay-staging`
-GitHub environment) and runs `test:live` against it before deploying `prod`. Stable and nightly
-release builds both resolve their static public config from the `production` GitHub environment.
-Labeling a same-repository PR `relay:preview` deploys a `pr-<number>` stage, verifies it with
-`test:live`, and the cleanup workflow tears it down; see
-[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can deploy personal
-non-production stages locally with any stage name other than `prod`.
+The relay is versioned separately from client releases. The upstream automated deployment in
+`.github/workflows/deploy-relay.yml` is gated to `pingdotgg/t3code`, so it does not run in this
+fork. Fork operators deploy or self-host the relay manually with
+`vp run --filter t3code-relay deploy` (including `--stage prod` for a production stage); see the
+[Deployment](#deployment) steps above. The upstream CI workflow plans the `prod` stage on every push
+to `main`; when Alchemy detects changes (or `force` is set on `workflow_dispatch`), it deploys the
+persistent `staging` stage (using the un-gated `relay-staging` GitHub environment) and runs
+`test:live` against it before deploying `prod`. Stable and nightly release builds both resolve
+their static public config from the `production` GitHub environment. Labeling a same-repository PR
+`relay:preview` deploys a `pr-<number>` stage, verifies it with `test:live`, and the cleanup
+workflow tears it down; see [`relay-preview.yml`](../../.github/workflows/relay-preview.yml).
+Developers can deploy personal non-production stages locally with any stage name other than
+`prod`.
 
 The repository must define these Actions variables shared by relay deployments:
 
