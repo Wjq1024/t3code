@@ -742,6 +742,10 @@ NodeTest.test("automation hash/staging and prompt thickness invariants cannot be
     mutate("      - id: package_initial_state", "      - id: disabled_package_initial_state"),
     "prepare step package_initial_state is missing",
   );
+  expectError(
+    mutate('cp "$AUTOMATION_DIR/loop-state.json" "$STATE_OUT/audit-report/index.json"', "true"),
+    "prepare package_initial_state is missing audit-report/index.json",
+  );
   // Prompt docs and prompt thickness.
   const auditText = NodeFS.readFileSync(NodePath.join(here, "AUDIT.md"), "utf8");
   const deText = NodeFS.readFileSync(NodePath.join(here, "DE-TELEMETRY.md"), "utf8");

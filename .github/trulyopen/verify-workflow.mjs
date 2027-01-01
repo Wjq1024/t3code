@@ -1306,6 +1306,7 @@ export function validateWorkflowText(text, roundText) {
       "metadata.json",
       "loop-state.json",
       "audit-report",
+      "audit-report/index.json",
       "validate-state",
       "--expected-round 0",
       "--fail-on-removed true",
@@ -1662,6 +1663,12 @@ export function validateWorkflowText(text, roundText) {
       "finalize_audit must reject non-contiguous artifacts",
       finalizeStep,
       /contiguous/,
+    );
+    requirePattern(
+      errors,
+      "finalize_audit must validate the initial audit-report index.json transport marker",
+      finalizeStep,
+      /Initial audit report directory must contain only index\.json\./,
     );
     requirePattern(
       errors,

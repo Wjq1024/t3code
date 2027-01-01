@@ -1057,6 +1057,7 @@ jobs:
           rm -rf "$STATE_OUT"
           mkdir -p "$STATE_OUT/audit-report"
           cp "$AUTOMATION_DIR/loop-state.json" "$STATE_OUT/loop-state.json"
+          cp "$AUTOMATION_DIR/loop-state.json" "$STATE_OUT/audit-report/index.json"
           cp "$AUTOMATION_DIR/candidate.bundle" "$STATE_OUT/candidate.bundle"
           if [[ -n "$(find "$AUTOMATION_DIR/audit-report" -mindepth 1 -print -quit)" ]]; then
             cp -R "$AUTOMATION_DIR/audit-report/." "$STATE_OUT/audit-report/"
@@ -1848,7 +1849,8 @@ jobs:
             if (( n == 0 )); then
               [[ "$(jq -c '.history' "$dir/loop-state.json")" == "[]" ]] || fail "Initial state history must be empty."
               [[ "$(jq -r '.audited_sha' "$dir/metadata.json")" == "$expected_head" ]] || fail "Initial metadata audited SHA is invalid."
-              [[ -z "$(find "$dir/audit-report" -mindepth 1 -print -quit)" ]] || fail "Initial audit report directory must be empty."
+              initial_report_entries="$(LC_ALL=C find "$dir/audit-report" -mindepth 1 -printf '%P\n' | sort)"
+              [[ "$initial_report_entries" == "index.json" ]] || fail "Initial audit report directory must contain only index.json."
             else
               [[ "$(jq -r '.audited_sha' "$dir/metadata.json")" == "$expected_audited" ]] || fail "Metadata audited SHA disagrees for round $n."
               [[ "$(jq -r '.history[-1].head_sha' "$dir/loop-state.json")" == "$expected_head" ]] || fail "State head SHA disagrees for round $n."
