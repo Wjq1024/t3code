@@ -47,7 +47,7 @@ export function FeedbackRequestCard(props: {
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LOCK_SYMBOL
-      : display.outcome === "sent"
+      : display.outcome === "saved"
         ? "checkmark"
         : "minus";
   return (

@@ -42,7 +42,7 @@ export function FeedbackRequestCard(props: {
     const Icon =
       display.kind === "pending-elsewhere"
         ? LockIcon
-        : display.outcome === "sent"
+        : display.outcome === "saved"
           ? CheckIcon
           : MinusIcon;
     return (

@@ -67,18 +67,18 @@ export interface UnpromptedReport {
 export class FeedbackStore extends Context.Service<
   FeedbackStore,
   {
-    /** Stores and sends a report nobody has to approve. */
+    /** Stores a report locally without user approval. */
     readonly store: (
       report: UnpromptedReport,
     ) => Effect.Effect<
       FeedbackReport,
       FeedbackLimitError | FeedbackOffError | FeedbackNotRequestedError | FeedbackStorageError
     >;
-    /** Shows a requested report's card. Nothing is stored or sent until the user answers it. */
+    /** Shows a requested report's card. Nothing is stored until the user answers it. */
     readonly showCard: (
       card: FeedbackCard,
     ) => Effect.Effect<void, FeedbackLimitError | FeedbackStorageError>;
-    /** Send stores and sends what the card shows; either answer closes it, once. */
+    /** Save stores locally what the card shows; either answer closes it, once. */
     readonly answer: (
       input: AgentFeedbackAnswerInput,
     ) => Effect.Effect<void, AgentFeedbackRequestError>;
@@ -347,8 +347,9 @@ const make = Effect.gen(function* () {
           const [stored] = yield* sql<{ readonly sent: number; readonly trace: string | null }>`
             SELECT sent, trace FROM agent_feedback WHERE id = ${card.reportId}`;
           if (stored !== undefined) {
-            if (stored.sent !== 1) return yield* settle("cancelled");
-            return yield* settle("sent", yield* decodeTrace(stored.trace));
+            const trace = yield* decodeTrace(stored.trace);
+            if (stored.sent !== 1) return yield* settle("saved", trace);
+            return yield* settle("sent", trace);
           }
           if (input.answer === "decline") return yield* settle("declined");
 
@@ -377,8 +378,8 @@ const make = Effect.gen(function* () {
             report,
             run === undefined ? {} : providerDimensions(providerList, run.modelSelection),
           );
-          // Telemetry off keeps the report on this machine, so the card says not sent.
-          yield* sent ? settle("sent", trace) : settle("cancelled");
+          // In the fork telemetry is off, so the locally stored report is closed as saved.
+          yield* sent ? settle("sent", trace) : settle("saved", trace);
         }),
       )
       .pipe(

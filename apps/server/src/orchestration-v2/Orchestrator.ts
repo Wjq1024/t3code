@@ -13481,7 +13481,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
           status: pending
             ? "waiting"
-            : command.feedbackStatus === "sent"
+            : command.feedbackStatus === "sent" || command.feedbackStatus === "saved"
               ? "completed"
               : "cancelled",
           title: "Agent feedback",

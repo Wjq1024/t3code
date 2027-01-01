@@ -123,6 +123,7 @@ describe("thread links", () => {
 
 describe("link round trips", () => {
   it("builds a link that parses back to the same prompt", () => {
+    const origin = "https://t3.example.com";
     const link = buildNewThreadLink({
       prompt: "Swear count & rating?",
       repository: {
@@ -132,8 +133,10 @@ describe("link round trips", () => {
       },
       provider: "claudeAgent",
       model: "opus",
+      origin,
     });
-    const path = promptLinkAppPath(link);
+    expect(new URL(link).origin).toBe(origin);
+    const path = promptLinkAppPath(link, origin);
     expect(path).toBe(new URL(link).pathname + new URL(link).search);
     expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/pingdotgg/t3code");
     const parsed = parseNewThreadLink(new URL(link).search, {
@@ -146,19 +149,39 @@ describe("link round trips", () => {
   });
 
   it("opens a copied thread link in the app at that thread", () => {
-    const link = hostedThreadLink({
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("mcp:1"),
-    });
-    const path = promptLinkAppPath(link);
+    const origin = "https://t3.example.com";
+    const link = hostedThreadLink(
+      {
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make("mcp:1"),
+      },
+      origin,
+    );
+    const path = promptLinkAppPath(link, origin);
     expect(path).toBe("/env-1/mcp%3A1");
     const deepLink = promptLinkDeepLink(path!);
     expect(deepLink).toBe("t3code://threads/env-1/mcp%3A1");
     expect(promptLinkAppPath(deepLink)).toBe(path);
+    expect(
+      promptLinkAppPath(
+        hostedThreadLink({
+          environmentId: EnvironmentId.make("env-1"),
+          threadId: ThreadId.make("mcp:1"),
+        }),
+      ),
+    ).toBe(path);
+  });
+
+  it("builds a prompt link without an origin as an app deep link", () => {
+    const link = buildNewThreadLink({ prompt: "Fix the bug" });
+    expect(link).toBe("t3code://new?prompt=Fix+the+bug");
+    expect(promptLinkAppPath(link)).toBe("/new?prompt=Fix+the+bug");
   });
 
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("t3code://new?prompt=hi")).toBe("/new?prompt=hi");
+    expect(promptLinkAppPath("t3code://app/new?prompt=hi")).toBe("/new?prompt=hi");
+    expect(promptLinkAppPath("t3code://app/threads/env-1/thread-1")).toBe("/env-1/thread-1");
     expect(promptLinkAppPath("t3code-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
     expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1?prompt=go")).toBe(
       "/env-1/thread-1?prompt=go",

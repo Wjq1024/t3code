@@ -12,7 +12,7 @@ export type FeedbackRequestDisplay =
   | { readonly kind: "pending" }
   /** Inherited by a fork: only the thread that asked can answer it. */
   | { readonly kind: "pending-elsewhere"; readonly label: string }
-  | { readonly kind: "answered"; readonly outcome: "sent" | "not-sent"; readonly label: string };
+  | { readonly kind: "answered"; readonly outcome: "saved" | "not-saved"; readonly label: string };
 
 export function feedbackRequestDisplay(
   item: Pick<FeedbackRequestItem, "feedbackStatus">,
@@ -24,15 +24,16 @@ export function feedbackRequestDisplay(
       return visibility === "local"
         ? { kind: "pending" }
         : { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
+    case "saved":
     case "sent":
-      return { kind: "answered", outcome: "sent", label: resolve(msg("Saved")) };
+      return { kind: "answered", outcome: "saved", label: resolve(msg("Saved")) };
     case "declined":
-      return { kind: "answered", outcome: "not-sent", label: resolve(msg("Discarded")) };
+      return { kind: "answered", outcome: "not-saved", label: resolve(msg("Discarded")) };
     case "cancelled":
       return {
         kind: "answered",
-        outcome: "not-sent",
-        label: resolve(msg("Not uploaded")),
+        outcome: "not-saved",
+        label: resolve(msg("Not saved")),
       };
   }
 }

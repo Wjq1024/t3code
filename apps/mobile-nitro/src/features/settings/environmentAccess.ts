@@ -9,7 +9,6 @@ import {
 } from "@t3tools/client-runtime/environment-access";
 import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
@@ -20,7 +19,11 @@ import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
-import { environmentSession, useEnvironmentScope } from "../../state/server.ts";
+import {
+  environmentSession,
+  readEnvironmentHttpBaseUrl,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 
 /** Who can reach an environment, and what this phone's session may do about it. */
 export function useEnvironmentAccess(environmentId: EnvironmentId) {
@@ -90,7 +93,7 @@ export function usePairingShareOptions(
         m,
       ),
       credential,
-      hostedAppUrl: DEFAULT_HOSTED_APP_URL,
+      hostedAppUrl: readEnvironmentHttpBaseUrl(environmentId) ?? "",
     },
     m,
   );

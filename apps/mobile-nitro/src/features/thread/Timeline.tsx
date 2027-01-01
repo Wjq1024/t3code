@@ -82,7 +82,7 @@ import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useScheduledTaskTitle } from "../../state/server.ts";
+import { readEnvironmentHttpBaseUrl, useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -1611,7 +1611,14 @@ function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
   const openLink = useThreadLinkPress(threadRef);
   return (
     <Pressable
-      onPress={() => openLink(hostedThreadLink(props.target))}
+      onPress={() =>
+        openLink(
+          hostedThreadLink(
+            props.target,
+            readEnvironmentHttpBaseUrl(props.target.environmentId) ?? undefined,
+          ),
+        )
+      }
       accessibilityTitle={m(msg("Open thread"))}
       layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
     >

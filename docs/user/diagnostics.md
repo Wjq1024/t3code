@@ -21,7 +21,7 @@ Open **Settings → Maintenance → Diagnostics** (select an environment) to ins
 - Running child processes (with controls to signal or stop them)
 - **OpenTelemetry export** (OTLP HTTP endpoints; see [Export diagnostics](./telemetry.md#export-diagnostics-to-your-own-opentelemetry-receiver))
 
-On mobile, startup crashes from the last 7 days are recorded under **Settings → Diagnostics** for bug reports.
+Upstream mobile builds record startup crashes from the last 7 days under **Settings → Diagnostics** for bug reports. This fork does not publish mobile builds, and fork-configured mobile builds disable OTA updates, so startup crash logs are unavailable there.
 
 ## Inspect local trace files (`t3 trace`)
 

@@ -115,3 +115,11 @@ export function usePreparedConnection(environmentId: EnvironmentId | null) {
       : environmentSession.preparedConnectionValueAtom(environmentId),
   );
 }
+
+/** The origin serving an environment's web app, for links generated on this device. */
+export function readEnvironmentHttpBaseUrl(environmentId: EnvironmentId): string | null {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  return Option.isSome(connection) ? connection.value.httpBaseUrl : null;
+}

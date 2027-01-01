@@ -300,6 +300,17 @@ describe("thread links", () => {
       ref("env-1", "thread:delegated-task:mcp%3A1"),
     );
   });
+
+  it("writes ids that cannot stay in a path as escaped v3 links", () => {
+    const target = ref("env/1", "thread with space");
+    const href = "t3-thread://v3/env%2F1/thread%20with%20space";
+    expect(formatThreadLink(target, "There")).toBe(`[There](${href})`);
+    expect(parseThreadLinkHref(href)).toEqual(target);
+    expect(threadLinkRefs(`[There](${href})`, local)).toEqual([target]);
+    expect(relabelThreadLinks(`[There](${href})`, local, () => "Updated")).toBe(
+      `[Updated](${href})`,
+    );
+  });
 });
 
 describe("hosted thread links", () => {
@@ -319,15 +330,19 @@ describe("hosted thread links", () => {
 
   it("escapes every id character a sentence or path could claim, and reads it back", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
-    const link = hostedThreadLink(thread);
-    expect(link).toBe("https://app.t3.codes/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
-    expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
+    const origin = "https://t3.example.com";
+    const link = hostedThreadLink(thread, origin);
+    expect(link).toBe("https://t3.example.com/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+    expect(parseThreadLinkHref(link, [origin])).toEqual({ ...thread, hosted: true });
+    const deepLink = hostedThreadLink(thread);
+    expect(deepLink).toBe("t3code://threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+    expect(parseThreadLinkHref(deepLink)).toEqual({ ...thread, hosted: true });
     expect(hostedThreadLink(thread, "https://preview.t3.codes/")).toMatch(
       /^https:\/\/preview\.t3\.codes\/threads\//,
     );
 
     const literal = ref("local", "task%3A1");
-    const literalUrl = hostedThreadLink(literal);
+    const literalUrl = hostedThreadLink(literal, "https://app.t3.codes");
     expect(literalUrl).toBe("https://app.t3.codes/threads/local/task%253A1");
     expect(threadLinkCandidates(parseThreadLinkHref(literalUrl)!, local)).toEqual([literal]);
     expect(threadLinkRefs(literalUrl, local)).toEqual([literal]);

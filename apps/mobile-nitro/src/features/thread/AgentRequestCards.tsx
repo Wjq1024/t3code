@@ -445,7 +445,7 @@ function FeedbackRequestCard(props: {
         icon={
           display.kind === "pending-elsewhere"
             ? "lock"
-            : display.outcome === "sent"
+            : display.outcome === "saved"
               ? "checkmark"
               : "minus"
         }

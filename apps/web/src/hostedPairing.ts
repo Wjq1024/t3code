@@ -1,5 +1,3 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 
 export interface HostedPairingRequest {
@@ -10,8 +8,19 @@ export interface HostedPairingRequest {
 
 export type HostedAppChannel = "latest" | "nightly";
 
+/** The hosted app build's configured origin, if this build was configured with one. */
 export function configuredHostedAppUrl(): string {
-  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || "";
+}
+
+/** The origin generated thread, prompt, and pairing links should use: configured or this page's. */
+export function configuredLinkOrigin(): string {
+  const hosted = configuredHostedAppUrl();
+  if (hosted) return hosted;
+  if (typeof window !== "undefined" && window.location !== undefined) {
+    return window.location.origin === "null" ? "" : window.location.origin;
+  }
+  return "";
 }
 
 function configuredBackendUrl(): string {
@@ -71,7 +80,7 @@ export function hasHostedPairingRequest(url: URL = new URL(window.location.href)
 export function buildHostedChannelSelectionUrl(input: {
   readonly channel: HostedAppChannel;
 }): string {
-  const url = new URL("/__t3code/channel", configuredHostedAppUrl());
+  const url = new URL("/__t3code/channel", configuredHostedAppUrl() || configuredLinkOrigin());
   url.searchParams.set("channel", input.channel);
   return url.toString();
 }

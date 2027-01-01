@@ -322,6 +322,8 @@ export const untranslatedCopy = {
 
 export default defineConfig({
   run: {
+    // Candidate builds must never execute package pre/post hooks through vp run.
+    enablePrePostScripts: false,
     cache: taskCacheConfig,
     tasks: {
       ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),

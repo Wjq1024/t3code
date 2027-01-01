@@ -7,7 +7,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
-import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { DEFAULT_HOSTED_APP_URL as LEGACY_HOSTED_APP_URL } from "./connectAuth.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
@@ -15,10 +15,12 @@ import { parseUrl } from "./url.ts";
 export const THREAD_LINK_PROTOCOL = "t3-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
-const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
+const V3_PREFIX = `${THREAD_LINK_PROTOCOL}://v3/`;
+const HOSTED_PREFIX = `${LEGACY_HOSTED_APP_URL}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
 const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
-const THREAD_HREF = String.raw`t3-thread:\/\/v[12]\/`;
+const THREAD_HREF = String.raw`t3-thread:\/\/v[123]\/`;
+const APP_SCHEME = /^t3code(?:-[a-z]+)?:$/;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
 // Code spans and autolinks bind tighter than brackets, so a label holding ` or < is left to the parser.
 const LABEL = String.raw`(?:\\[^\n]|[^\\[\]\n<\`])*`;
@@ -193,9 +195,14 @@ const hostedSegment = (id: string) =>
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
 
-/** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
-export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_APP_URL): string {
-  const path = `/threads/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
+/** Opens the thread from a configured self-hosted origin, else as a T3 Code app deep link. */
+export function hostedThreadLink(ref: ScopedThreadRef, origin?: string): string {
+  const environment = hostedSegment(ref.environmentId);
+  const thread = hostedSegment(ref.threadId);
+  if (origin === undefined || origin.trim() === "") {
+    return `t3code://threads/${environment}/${thread}`;
+  }
+  const path = `/threads/${environment}/${thread}`;
   return new URL(path, origin).toString();
 }
 
@@ -254,9 +261,32 @@ export function parseThreadLinkHref(
     return parseHostedThreadLinkPath(href.slice(HOSTED_PREFIX.length));
   }
   if (appOrigins.length > 0 && /^https?:/i.test(href)) return parseAppThreadLink(href, appOrigins);
+  const appUrl = parseUrl(href);
+  if (appUrl && APP_SCHEME.test(appUrl.protocol) && !appUrl.search && !appUrl.hash) {
+    if (appUrl.host === "threads") {
+      return parseHostedThreadLinkPath(appUrl.pathname.slice(1));
+    }
+    if (appUrl.host === "app" && appUrl.pathname.startsWith("/threads/")) {
+      return parseHostedThreadLinkPath(appUrl.pathname.slice("/threads/".length));
+    }
+  }
   if (href.startsWith(V1_PREFIX)) {
     const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
     return threadId === null ? null : { environmentId: null, threadId };
+  }
+  if (href.startsWith(V3_PREFIX)) {
+    const path = href.slice(V3_PREFIX.length);
+    const slash = path.indexOf("/");
+    if (slash < 0) return null;
+    try {
+      const environmentId = Option.getOrNull(
+        decodeEnvironmentId(decodeURIComponent(path.slice(0, slash))),
+      );
+      const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(path.slice(slash + 1))));
+      return environmentId === null || threadId === null ? null : { environmentId, threadId };
+    } catch {
+      return null;
+    }
   }
   if (!href.startsWith(V2_PREFIX)) return null;
   const path = href.slice(V2_PREFIX.length);
@@ -316,8 +346,9 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
   }
   // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
+  // v3 percent-encodes both segments and parses them back without touching legacy literal escapes.
   return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
-    ? hostedThreadLink({ environmentId, threadId })
+    ? `${V3_PREFIX}${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 

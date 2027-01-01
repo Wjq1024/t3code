@@ -630,16 +630,17 @@ export const layerMcpClientAuthenticator = Layer.effect(
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const environmentId = yield* environment.getEnvironmentId;
     const hostedAppUrl = yield* hostedAppUrlConfig.pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Outside MCP clients get app.t3.codes thread links", { cause }).pipe(
-          Effect.as(DEFAULT_HOSTED_APP_URL),
-        ),
+      Effect.map((url) =>
+        url === DEFAULT_HOSTED_APP_URL ? Option.none<string>() : Option.some(url),
       ),
+      Effect.orElseSucceed(() => Option.none<string>()),
     );
     const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
-    // Without T3 Connect the hosted app cannot reach this server; link to the origin the client used.
+    // Link to the configured self-hosted web origin when set, otherwise to the origin the client used.
     const threadLinkOrigin = (request: HttpServerRequest.HttpServerRequest) =>
-      connectAllowed ? hostedAppUrl : requestUrls(request).issuer;
+      connectAllowed && Option.isSome(hostedAppUrl)
+        ? hostedAppUrl.value
+        : requestUrls(request).issuer;
     return McpHttpServer.McpClientAuthenticator.of({
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {

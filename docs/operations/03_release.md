@@ -39,9 +39,11 @@ release pipeline.
   infrastructure, and incomplete-state failures remain fail-closed and are never converted to
   exhausted.
 - **Protected paths and audit loop:** Candidate edits must stay within the allowlist in
-  `DE-TELEMETRY.md`. The workflow rejects protected-path or history changes, reruns the static and
-  dynamic verification suites on the final candidate in a clean checkout, and fails closed on
-  failed repairs, invalid reports, timeouts, or mismatched audit state.
+  `DE-TELEMETRY.md`. The workflow rejects protected-path or history changes, reruns the full
+  `verify-repo.sh` suite (static, audit, type/lint, i18n, knip, format, and focused tests) on the
+  final candidate in a clean checkout, and runs `vp run check:changed base --compact` during each
+  round repair verification. It fails closed on failed repairs, invalid reports, timeouts, or
+  mismatched audit state.
 - **No updater feed or embedded publish config:** Packaged desktop builds are unsigned and must
   carry no `app-update.yml`, `latest.yml`, or other electron-updater metadata. Server, CLI, and
   SSH runner updates resolve from the fork's `vX.Y.Z` GitHub Releases

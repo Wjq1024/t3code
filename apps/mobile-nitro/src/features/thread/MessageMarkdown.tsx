@@ -62,7 +62,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { readEnvironmentHttpBaseUrl, serverEnvironment } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -398,10 +398,8 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
 
 // The environment's own server serves T3 Code, so its thread routes open in the app.
 function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
-  const connection = appAtomRegistry.get(
-    environmentSession.preparedConnectionValueAtom(environmentId),
-  );
-  return connection._tag === "Some" ? [connection.value.httpBaseUrl] : [];
+  const origin = readEnvironmentHttpBaseUrl(environmentId);
+  return origin === null ? [] : [origin];
 }
 
 /**
@@ -669,7 +667,12 @@ function runLinkMenuAction(
       return;
     case "copy-thread-link":
       if (target.kind === "thread") {
-        copyText(hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId)));
+        copyText(
+          hostedThreadLink(
+            linkedThreadRef(target.link, threadRef.environmentId),
+            readEnvironmentHttpBaseUrl(threadRef.environmentId) ?? undefined,
+          ),
+        );
       }
       return;
     case "copy-full-path":

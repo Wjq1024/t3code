@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -31,6 +32,14 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
   omitRefreshedProviders: true,
 });
+
+/** The origin serving an environment's web app, for links generated on this device. */
+export function readEnvironmentHttpBaseUrl(environmentId: EnvironmentId): string | null {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  return Option.isSome(connection) ? connection.value.httpBaseUrl : null;
+}
 
 export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);

@@ -628,9 +628,10 @@ it.effect("scrubs the caller's private values and sends only the event contract"
         sent: false,
       });
       expect(yield* Ref.get(events)).toEqual([]);
-      // Stored with telemetry off, but not sent: the card says so, and keeps only the outline.
+      // Stored locally with telemetry off: the card says saved and keeps the chosen preview.
       expect(local.trace).toEqual(card.conversationTrace);
-      expect(closed).toMatchObject({ feedbackStatus: "cancelled", preview: card.preview });
+      expect(closed).toMatchObject({ feedbackStatus: "saved" });
+      expect(closed.preview.trace).toEqual(card.conversationTrace);
       expect(closed.conversationTrace).toBeUndefined();
 
       yield* Ref.set(telemetry, true);
@@ -749,14 +750,14 @@ it.effect(
           );
         // Only a thread can show the user a requested report to approve.
         expect(yield* refused({ userRequested: true }, { source: "cli" })).toBe(
-          "A report the user asks for is shown to them for approval in their thread, and this call has no active thread turn, so nothing was sent.",
+          "A report the user asks for is shown to them for approval in their thread, and this call has no active thread turn, so nothing was saved.",
         );
         yield* setMode("on-request");
         expect(yield* refused({}, fromThread)).toBe(
-          "Agent feedback is set to When I ask: send a report only when the user asks for one.",
+          "Agent feedback is set to When I ask: save a report only when the user asks for one.",
         );
         expect(yield* refused({}, { source: "cli" })).toBe(
-          "Agent feedback is set to When I ask: ask your agent in a thread to send it, so you can approve what is sent.",
+          "Agent feedback is set to When I ask: ask your agent in a thread to prepare it, so you can choose whether to save it.",
         );
         yield* setMode("auto");
         expect(yield* Ref.get(events)).toEqual([]);
@@ -774,13 +775,13 @@ it.effect(
           yield* Effect.replicateEffect(feedback.submit(input, fromThread), 3, { discard: true });
         }
         expect((yield* Effect.flip(feedback.submit(input, fromThread))).message).toBe(
-          "This turn already sent 3 agent feedback reports; nothing was sent.",
+          "This turn already saved 3 agent feedback reports; nothing was saved.",
         );
         // Outside a turn, such as `t3 feedback`, 10 an hour.
         const fromCli = { source: "cli" as const };
         yield* Effect.replicateEffect(feedback.submit(input, fromCli), 10, { discard: true });
         expect((yield* Effect.flip(feedback.submit(input, fromCli))).message).toBe(
-          "This machine already sent 10 agent feedback reports outside a turn in the last hour; nothing was sent.",
+          "This machine already saved 10 agent feedback reports outside a turn in the last hour; nothing was saved.",
         );
         yield* TestClock.adjust("1 hour");
         yield* feedback.submit(input, fromCli);
@@ -970,7 +971,7 @@ it.effect("returns as the card is shown, and stores and sends it only on Send, o
         ).toBe("not_found");
       }
 
-      // Send: exactly the shown preview is stored and sent, marked as requested.
+      // Save: exactly the shown preview is stored locally, marked as requested.
       const { card, closed: sentCard, stored } = yield* approved(cards, requested);
       expect(sentCard.feedbackStatus).toBe("sent");
       const [firstEvent] = yield* Ref.get(events);

@@ -1,4 +1,4 @@
-import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { DEFAULT_HOSTED_APP_URL as LEGACY_HOSTED_APP_URL } from "./connectAuth.ts";
 import { trimMessageText } from "./model.ts";
 import { parseUrl } from "./url.ts";
 
@@ -219,7 +219,8 @@ export function buildNewThreadLink(input: {
   readonly model?: string | null;
   readonly origin?: string;
 }): string {
-  const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
+  const origin = input.origin?.trim();
+  const url = origin ? new URL("/new", origin) : new URL("t3code://new");
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
     const { host, path, url: repositoryUrl } = input.repository;
@@ -235,15 +236,23 @@ const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 
 export function promptLinkAppPath(
   value: string,
-  hostedAppUrl: string = DEFAULT_HOSTED_APP_URL,
+  hostedAppUrl: string = LEGACY_HOSTED_APP_URL,
 ): string | null {
   const url = parseUrl(value);
   if (!url) return null;
   if (APP_SCHEME.test(url.protocol)) {
-    if (url.host === "new" && (url.pathname === "" || url.pathname === "/")) {
+    if (
+      (url.host === "new" && (url.pathname === "" || url.pathname === "/")) ||
+      (url.host === "app" && (url.pathname === "/new" || url.pathname === "/new/"))
+    ) {
       return `/new${url.search}`;
     }
-    const thread = url.host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
+    const thread =
+      url.host === "threads"
+        ? THREAD_PATH.exec(url.pathname)
+        : url.host === "app" && url.pathname.startsWith("/threads/")
+          ? THREAD_PATH.exec(url.pathname.slice("/threads".length))
+          : null;
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }
   if (url.origin !== parseUrl(hostedAppUrl)?.origin) return null;

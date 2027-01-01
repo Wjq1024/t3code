@@ -1,10 +1,10 @@
 # Prompt links
 
-A prompt link opens T3 Code with a prefilled draft—useful for sharing prompts or adding one-click fixes in pull request comments.
+A prompt link opens T3 Code with a prefilled draft, useful for sharing prompts or adding one-click fixes in pull request comments.
 
 Links **never** auto-send or change your permission mode, branch, or worktree. They only open a draft for you to review and send.
 
-The examples below use the upstream hosted domain `app.t3.codes`, which is a separate upstream deployment that retains upstream telemetry. The fork's local or self-hosted web app supports the same prompt link paths.
+Prompt and thread links use the origin of the local or self-hosted web app you are using, or a fixed `VITE_HOSTED_APP_URL` set when building that web app. This fork does not operate a hosted web app; the upstream hosted `app.t3.codes` deployment retains upstream telemetry and is not a fork build. The examples below use `https://t3.example.com` for a self-hosted app; replace it with your own local or self-hosted origin.
 
 ## Create a link
 
@@ -13,9 +13,9 @@ The examples below use the upstream hosted domain `app.t3.codes`, which is a sep
 - **By hand** (URL-encode the prompt, e.g. with `encodeURIComponent`):
 
 ```text
-https://app.t3.codes/new?prompt=Rate%20my%20swearing
-https://app.t3.codes/new?prompt=Fix%20the%20build&repo=owner/name&provider=codex&model=gpt-5.5
-https://app.t3.codes/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
+https://t3.example.com/new?prompt=Rate%20my%20swearing
+https://t3.example.com/new?prompt=Fix%20the%20build&repo=owner/name&provider=codex&model=gpt-5.5
+https://t3.example.com/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 ```
 
 | Parameter  | Description                                                       |
@@ -28,13 +28,13 @@ https://app.t3.codes/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 
 ## How links open
 
-Opening a link on upstream `app.t3.codes` (which retains upstream telemetry) asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time). If links always open the app, clear **Remember my choice** on that page to be asked again. Reloading the page or going back to it doesn't open the app a second time; use the button on the page.
+Opening a prompt link in the local or self-hosted web app opens the draft directly. A configured hosted static app build offers a choice between the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time). If links always open the app, clear **Remember my choice** on that page to be asked again. Reloading the page or going back to it doesn't open the app a second time; use the button on the page.
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).
 - **`provider` / `model`**: Applied if configured; otherwise falls back to your default with a notice.
 - **`pr`**: Opens the thread linked to that PR, or prepares a new worktree draft on the PR branch after you confirm checkout.
-- **Thread prompt link** (`https://app.t3.codes/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).
+- **Thread prompt link** (`https://<your-origin>/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).
 
 `repo` and `pr` URLs work on any source control host T3 Code supports, such as GitLab or Bitbucket Cloud. Links to other hosts are refused, and a repository off GitHub is always shown with its host.
 
@@ -42,4 +42,4 @@ T3 Code strips invisible characters (such as zero-width and hidden tag character
 
 ## Share a thread
 
-**Copy thread** copies a link (`https://app.t3.codes/threads/<environment>/<thread>`) that opens in T3 Code on desktop, web, or mobile and pastes into any composer as a thread chip. Only someone connected to the machine running that thread can view it.
+**Copy thread** copies a link (`https://<your-origin>/threads/<environment>/<thread>`, or a T3 Code app deep link when no web origin is configured) that opens in T3 Code on desktop, web, or mobile and pastes into any composer as a thread chip. Only someone connected to the machine running that thread can view it.
