@@ -1399,6 +1399,44 @@ jobs:
         shell: bash
         run: mkdir -p "$RUNNER_TEMP/trulyopen/resume-source/report" "$RUNNER_TEMP/trulyopen/resume-source/history"
 
+      - name: Normalize source state artifact layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trulyopen/resume-source/state"
+          if [[ -f "$root/metadata.json" && ! -L "$root/metadata.json" ]]; then
+            round="$(jq -r '.round' "$root/metadata.json")"
+            [[ "$round" =~ ^(0|[1-9]|1[0-5])$ ]]
+            dest="$root/trulyopen-state-after-round-$round"
+            mkdir -p "$dest"
+            shopt -s dotglob nullglob
+            for entry in "$root"/*; do
+              if [[ "$entry" == "$dest" ]]; then
+                continue
+              fi
+              mv "$entry" "$dest/"
+            done
+          fi
+
+      - name: Normalize source report artifact layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trulyopen/resume-source/report"
+          if [[ -f "$root/report-A.json" && ! -L "$root/report-A.json" ]]; then
+            round="$(jq -r '.round' "$root/report-A.json")"
+            [[ "$round" =~ ^([1-9]|1[0-5])$ ]]
+            dest="$root/trulyopen-audit-report-round-$round"
+            mkdir -p "$dest"
+            shopt -s dotglob nullglob
+            for entry in "$root"/*; do
+              if [[ "$entry" == "$dest" ]]; then
+                continue
+              fi
+              mv "$entry" "$dest/"
+            done
+          fi
+
       - id: upstream_base
         name: Resolve upstream tag base commit
         shell: bash
@@ -2212,6 +2250,44 @@ jobs:
       - name: Ensure finalize artifact directories exist
         shell: bash
         run: mkdir -p "$RUNNER_TEMP/trulyopen-state-artifacts" "$RUNNER_TEMP/trulyopen-round-reports"
+
+      - name: Normalize finalize state artifact layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trulyopen-state-artifacts"
+          if [[ -f "$root/metadata.json" && ! -L "$root/metadata.json" ]]; then
+            round="$(jq -r '.round' "$root/metadata.json")"
+            [[ "$round" =~ ^(0|[1-9]|1[0-5])$ ]]
+            dest="$root/trulyopen-state-after-round-$round"
+            mkdir -p "$dest"
+            shopt -s dotglob nullglob
+            for entry in "$root"/*; do
+              if [[ "$entry" == "$dest" ]]; then
+                continue
+              fi
+              mv "$entry" "$dest/"
+            done
+          fi
+
+      - name: Normalize finalize report artifact layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trulyopen-round-reports"
+          if [[ -f "$root/report-A.json" && ! -L "$root/report-A.json" ]]; then
+            round="$(jq -r '.round' "$root/report-A.json")"
+            [[ "$round" =~ ^([1-9]|1[0-5])$ ]]
+            dest="$root/trulyopen-audit-report-round-$round"
+            mkdir -p "$dest"
+            shopt -s dotglob nullglob
+            for entry in "$root"/*; do
+              if [[ "$entry" == "$dest" ]]; then
+                continue
+              fi
+              mv "$entry" "$dest/"
+            done
+          fi
 
       - id: finalize
         name: Validate audit history and finalize release source

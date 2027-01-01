@@ -632,6 +632,20 @@ NodeTest.test(
     );
     expectError(
       mutate(
+        "      - name: Normalize finalize state artifact layout",
+        "      - name: Normalize finalize state",
+      ),
+      "finalize_audit must normalize single-artifact state artifact downloads",
+    );
+    expectError(
+      mutate(
+        "      - name: Normalize finalize report artifact layout",
+        "      - name: Normalize finalize report",
+      ),
+      "finalize_audit must normalize single-artifact report artifact downloads",
+    );
+    expectError(
+      mutate(
         '          diff -r "$report_dir" "$dir/audit-report/round-$n" >/dev/null',
         "          true",
       ),
@@ -1184,6 +1198,20 @@ NodeTest.test(
     expectError(
       mutate('            --source-history-dir "$SOURCE_HISTORY_DIR" \\\n', ""),
       "resume_validate is missing --source-history-dir",
+    );
+    expectError(
+      mutate(
+        "      - name: Normalize source state artifact layout",
+        "      - name: Normalize source state",
+      ),
+      "resume must normalize single-artifact state downloads into named round directories",
+    );
+    expectError(
+      mutate(
+        "      - name: Normalize source report artifact layout",
+        "      - name: Normalize source report",
+      ),
+      "resume must normalize single-artifact report downloads into named round directories",
     );
     expectError(
       mutate(

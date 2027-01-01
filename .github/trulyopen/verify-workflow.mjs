@@ -1692,6 +1692,32 @@ export function validateWorkflowText(text, roundText) {
       stepByName(resume, "Ensure resume report artifact directory exists"),
       /mkdir -p "\$RUNNER_TEMP\/trulyopen\/resume-source\/report" "\$RUNNER_TEMP\/trulyopen\/resume-source\/history"/,
     );
+    const normalizeResumeState = stepByName(resume, "Normalize source state artifact layout");
+    requirePattern(
+      errors,
+      "resume must normalize single-artifact state downloads into named round directories",
+      normalizeResumeState,
+      /\[\[ -f "\$root\/metadata\.json"[\s\S]{0,600}?dest="\$root\/trulyopen-state-after-round-\$round"[\s\S]{0,600}?mv "\$entry" "\$dest\/"/,
+    );
+    const normalizeResumeReport = stepByName(resume, "Normalize source report artifact layout");
+    requirePattern(
+      errors,
+      "resume must normalize single-artifact report downloads into named round directories",
+      normalizeResumeReport,
+      /\[\[ -f "\$root\/report-A\.json"[\s\S]{0,600}?dest="\$root\/trulyopen-audit-report-round-\$round"[\s\S]{0,600}?mv "\$entry" "\$dest\/"/,
+    );
+    const resumeValidateIndex = resume.indexOf("- id: resume_validate");
+    if (
+      resumeValidateIndex === -1 ||
+      !(
+        resume.indexOf("- name: Normalize source state artifact layout") !== -1 &&
+        resume.indexOf("- name: Normalize source state artifact layout") < resumeValidateIndex &&
+        resume.indexOf("- name: Normalize source report artifact layout") !== -1 &&
+        resume.indexOf("- name: Normalize source report artifact layout") < resumeValidateIndex
+      )
+    ) {
+      errors.push("resume must normalize downloaded artifacts before resume-validate");
+    }
     const upstreamBase = stepById(resume, "upstream_base");
     requirePattern(
       errors,
@@ -2094,7 +2120,37 @@ export function validateWorkflowText(text, roundText) {
       downloadResumeHistory,
       /if:\s*needs\.audit_context\.outputs\.resume_run_id != ''[\s\S]{0,400}?name:\s*trulyopen-resume-history/,
     );
+    const normalizeFinalizeState = stepByName(
+      finalizeAudit,
+      "Normalize finalize state artifact layout",
+    );
+    requirePattern(
+      errors,
+      "finalize_audit must normalize single-artifact state artifact downloads",
+      normalizeFinalizeState,
+      /\[\[ -f "\$root\/metadata\.json"[\s\S]{0,600}?dest="\$root\/trulyopen-state-after-round-\$round"[\s\S]{0,600}?mv "\$entry" "\$dest\/"/,
+    );
+    const normalizeFinalizeReport = stepByName(
+      finalizeAudit,
+      "Normalize finalize report artifact layout",
+    );
+    requirePattern(
+      errors,
+      "finalize_audit must normalize single-artifact report artifact downloads",
+      normalizeFinalizeReport,
+      /\[\[ -f "\$root\/report-A\.json"[\s\S]{0,600}?dest="\$root\/trulyopen-audit-report-round-\$round"[\s\S]{0,600}?mv "\$entry" "\$dest\/"/,
+    );
     const finalizeStep = stepById(finalizeAudit, "finalize");
+    if (
+      finalizeAudit.indexOf("- name: Normalize finalize state artifact layout") === -1 ||
+      finalizeAudit.indexOf("- name: Normalize finalize report artifact layout") === -1 ||
+      finalizeAudit.indexOf("- name: Normalize finalize state artifact layout") >
+        finalizeAudit.indexOf("- id: finalize") ||
+      finalizeAudit.indexOf("- name: Normalize finalize report artifact layout") >
+        finalizeAudit.indexOf("- id: finalize")
+    ) {
+      errors.push("finalize_audit must normalize downloaded artifacts before validation");
+    }
     for (const marker of [
       'audit-gate.mjs" validate-state',
       'audit-gate.mjs" prune',
