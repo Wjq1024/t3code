@@ -60,6 +60,12 @@ const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
 const TAILSCALE_PROBE_ATTEMPTS = 5;
 const TAILSCALE_PROBE_RETRY_DELAY = Duration.seconds(1);
 
+const escapeControlCharacters = (value: string) =>
+  value.replace(
+    /[\u0000-\u001f\u007f-\u009f]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
 export type PairStateVariant = "userdata" | "dev";
 
 // Only devUrl's presence selects dev state; its value is unused.
@@ -100,8 +106,8 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
 ) {
   override get message(): string {
     return [
-      `The running T3 Code server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
-      `Pair with the matching CLI instead: \`${this.pairCommand}\`.`,
+      `The running T3 Code server (${escapeControlCharacters(this.serverVersion)}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
+      `Pair with the matching CLI instead: \`${escapeControlCharacters(this.pairCommand)}\`.`,
     ].join("\n");
   }
 
@@ -596,10 +602,11 @@ export const pairCommand = Command.make("pair", {
           explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
             ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
             : "";
+        const serverVersion = target.descriptor.serverVersion;
         return yield* new IncompatibleServerProtocolError({
-          serverVersion: target.descriptor.serverVersion,
+          serverVersion,
           serverProtocolVersion,
-          pairCommand: `curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | T3CODE_VERSION=${target.descriptor.serverVersion} sh && t3 pair${baseDirArgs}`,
+          pairCommand: `curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | T3CODE_VERSION=${hostShellWord(platform, serverVersion)} sh && t3 pair${baseDirArgs}`,
         });
       }
 

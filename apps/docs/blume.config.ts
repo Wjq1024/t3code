@@ -29,6 +29,11 @@ function sidebarFromReadme() {
   return ["/", ...groups];
 }
 
+const siteOrigin = (process.env.T3CODE_SITE_ORIGIN?.trim() || "https://wjq1024.github.io").replace(
+  /\/+$/,
+  "",
+);
+
 export default defineConfig({
   title: "T3 Code Docs",
   description:
@@ -40,10 +45,10 @@ export default defineConfig({
   navigation: {
     sidebar: sidebarFromReadme(),
     actions: [{ href: "https://github.com/Wjq1024/t3code/releases/latest", label: "Download" }],
-    // The footer lists GitHub as a text link, like t3.codes.
+    // The footer lists GitHub as a text link, like the marketing site.
     repo: false,
   },
-  // Mirrors the t3.codes footer in apps/marketing/src/layouts/Layout.astro.
+  // Mirrors the marketing footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
     copyright: `© ${new Date().getFullYear()} T3 Tools Inc · MIT licensed`,
     links: [
@@ -68,6 +73,6 @@ export default defineConfig({
   feedback: false,
   // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at t3.codes/docs.
-  deployment: { site: "https://t3.codes", base: "/docs" },
+  // Served from apps/marketing's output under /docs on the configured fork site.
+  deployment: { site: siteOrigin, base: "/docs" },
 });

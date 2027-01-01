@@ -76,7 +76,7 @@ export const ptBR: Messages = {
   download: {
     title: "Baixe o T3 Code para macOS, Windows e Linux | T3 Code",
     description:
-      "Baixe o app oficial de desktop do T3 Code para macOS, Windows ou Linux, ou os apps para iOS e Android. t3.codes é o único site oficial de download.",
+      "Baixe o fork trulyopen do T3 Code sem telemetria para macOS, Windows ou Linux na página de GitHub Releases. Os apps de iOS e Android das lojas são builds upstream que mantêm a telemetria upstream.",
     breadcrumb: "Baixar",
     heading: "Baixar o T3 Code",
     channelLabel: "Canal de versões",

@@ -59,16 +59,6 @@ describe("mobile device identity", () => {
     }),
   );
 
-  // regression: #18837 serialize initial device identity creation
-  it.effect("removes the legacy analytics device id during startup", () =>
-    Effect.gen(function* () {
-      values.set("t3code.analytics.device-id", "legacy-analytics-id");
-      yield* makeStorage;
-      expect(values.has("t3code.analytics.device-id")).toBe(false);
-      expect(deleteItemAsync).toHaveBeenCalledWith("t3code.analytics.device-id");
-    }),
-  );
-
   it.effect("reuses an existing device identity without generating or writing", () =>
     Effect.gen(function* () {
       values.set(deviceIdKey, "existing-device");

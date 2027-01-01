@@ -5,7 +5,7 @@ import socialCard from "../assets/social-card.webp";
 import "@fontsource-variable/inter";
 import { GITHUB_REPOSITORY_URL } from "../lib/site";
 import { MARKETING_STATS } from "../lib/stats";
-import { type JsonLd, jsonLdGraph, organizationJsonLd, websiteJsonLd } from "../lib/seo";
+import { absoluteUrl, type JsonLd, jsonLdGraph, organizationJsonLd, websiteJsonLd } from "../lib/seo";
 import { messagesFor } from "../i18n";
 import {
   DEFAULT_LOCALE,
@@ -46,9 +46,9 @@ const downloadHref = localizedHref(locale, "/download");
 const alternates = localizedPath
   ? LOCALES.map((entry) => ({
       hreflang: entry.code,
-      href: new URL(localizedHref(entry.code, localizedPath), Astro.site).href,
+      href: absoluteUrl(localizedHref(entry.code, localizedPath)),
     }))
-  : [{ hreflang: DEFAULT_LOCALE, href: new URL(Astro.url.pathname, Astro.site).href }];
+  : [{ hreflang: DEFAULT_LOCALE, href: absoluteUrl(Astro.url.pathname) }];
 const defaultAlternate = alternates.find((entry) => entry.hreflang === DEFAULT_LOCALE)!;
 const structuredData = jsonLdGraph([organizationJsonLd(), websiteJsonLd(), ...jsonLd]);
 
@@ -60,9 +60,9 @@ const socialImage = await getImage({
   format: "jpg",
   quality: 90,
 });
-const socialImageUrl = new URL(socialImage.src, Astro.site);
+const socialImageUrl = absoluteUrl(socialImage.src);
 const socialImageAlt = t.socialImageAlt;
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
+const canonicalUrl = absoluteUrl(Astro.url.pathname);
 ---
 
 <html lang={locale}>

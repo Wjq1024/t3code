@@ -36,8 +36,10 @@ compares this checkout's Expo fingerprint and the installed binary with its last
 and reuses a matching client. Otherwise it installs the build for that fingerprint from
 `~/.cache/t3code/native-clients/artifacts`, then the shared task cache, and builds only when
 neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith runners with warm
-Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
-`Wjq1024/t3code` and HEAD is pushed; the helper waits for the client in the shared cache.
+Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on the
+repository selected by `T3_NATIVE_CLIENT_REPOSITORY` and HEAD is pushed; set
+`T3_NATIVE_CLIENT_REPOSITORY=Wjq1024/t3code` for this fork because the helper's built-in default is
+still `pingdotgg/t3code`. The helper waits for the client in the shared cache.
 Otherwise, or when HEAD lacks your native edits or `T3_NATIVE_CLIENT_BUILD=local` is set, it builds
 on this machine. Main's client is built there on every native change, so most checkouts hit. One
 iOS simulator build serves every iPhone and iPad simulator, and one APK per ABI (x86_64 or

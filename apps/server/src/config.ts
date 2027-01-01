@@ -196,10 +196,6 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
   if (!(yield* fs.exists(derivedPaths.dbPath).pipe(Effect.orElseSucceed(() => true)))) {
     yield* Effect.promise(() => markNoCopyOnWrite(derivedPaths.stateDir));
   }
-  // Best-effort cleanup of the legacy product-analytics identity file from before trulyopen.
-  const legacyAnalyticsIdPath = path.join(derivedPaths.stateDir, ["anonymous", "id"].join("-"));
-  yield* fs.remove(legacyAnalyticsIdPath, { force: true }).pipe(Effect.ignore);
-
   yield* Effect.all(
     [
       fs.makeDirectory(derivedPaths.logsDir, { recursive: true }),

@@ -46,7 +46,7 @@ node apps/server/dist/bin.mjs
 
 ## Desktop app
 
-Download the latest trulyopen build from [Releases](https://github.com/Wjq1024/t3code/releases/latest). Upstream package-manager packages (Homebrew, winget, Scoop, AUR, Nix) and the upstream download site install the upstream telemetry-enabled build, not this fork.
+Download the latest trulyopen build from [Releases](https://github.com/Wjq1024/t3code/releases/latest). Upstream package-manager packages (Homebrew, winget, Scoop, AUR, Nix) and the upstream download site install the upstream telemetry-enabled build, not this fork. The AUR recipes under `packaging/aur` build packages from fork Releases but are not published automatically by the fork release workflow; if you install a `t3code-bin` package from the AUR, verify in its PKGBUILD that its source URLs point at `github.com/Wjq1024/t3code` rather than upstream.
 
 - **macOS and Windows**: Download the `.dmg` / `.zip` or `.exe` from the fork Releases page. Fork builds are unsigned.
 - **Ubuntu and Debian**: Install the `.deb` package from the fork Releases page.

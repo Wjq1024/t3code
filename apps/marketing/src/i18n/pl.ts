@@ -78,7 +78,7 @@ export const pl: Messages = {
   download: {
     title: "Pobierz T3 Code na macOS, Windows i Linux | T3 Code",
     description:
-      "Pobierz oficjalną aplikację desktopową T3 Code na macOS, Windows lub Linux albo pobierz aplikacje na iOS i Androida. t3.codes to jedyna oficjalna strona pobierania.",
+      "Pobierz wersję trulyopen fork T3 Code bez telemetrii dla macOS, Windows lub Linux ze strony GitHub Releases. Aplikacje iOS i Android ze sklepów to kompilacje upstream, które zachowują telemetrię upstream.",
     breadcrumb: "Pobierz",
     heading: "Pobierz T3 Code",
     channelLabel: "Kanał wydań",

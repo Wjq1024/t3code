@@ -68,21 +68,6 @@ import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { translatableDetail } from "@t3tools/client-runtime/errors";
 
-const LEGACY_TELEMETRY_CLIENT_KEY = ["t3code", ["analytics", "device", "id"].join("-")].join(":");
-
-/** Best-effort removal of the legacy browser telemetry client id from earlier versions. */
-export function clearLegacyTelemetryClientId(
-  storage: Pick<Storage, "removeItem"> | undefined = typeof window !== "undefined"
-    ? window.localStorage
-    : undefined,
-): void {
-  try {
-    storage?.removeItem(LEGACY_TELEMETRY_CLIENT_KEY);
-  } catch {}
-}
-
-clearLegacyTelemetryClientId();
-
 function currentNetworkStatus(): "unknown" | "offline" | "online" {
   if (typeof navigator === "undefined") {
     return "unknown";

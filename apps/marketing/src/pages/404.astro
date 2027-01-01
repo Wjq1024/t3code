@@ -1,14 +1,17 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { GITHUB_REPOSITORY_URL } from "../lib/site";
 ---
 
-<Layout title="Page not found | T3 Code" description="This page does not exist on t3.codes." noindex>
+<Layout title="Page not found | T3 Code" description="This page does not exist on the trulyopen fork site." noindex>
   <section class="not-found container">
     <p class="eyebrow">404</p>
     <h1 class="display">This page does not exist.</h1>
     <p class="not-found-lede">
-      This trulyopen fork publishes builds only from its GitHub releases,
-      or the app stores.
+      This trulyopen fork publishes desktop and CLI builds only from its
+      <a href={`${GITHUB_REPOSITORY_URL}/releases`}>GitHub Releases</a>. Upstream
+      app store apps are upstream builds that retain upstream telemetry; this
+      fork publishes no mobile builds.
     </p>
     <div class="not-found-actions">
       <a class="btn btn-primary btn-lg" href="/download">Download T3 Code</a>

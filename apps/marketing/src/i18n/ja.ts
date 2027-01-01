@@ -76,7 +76,7 @@ export const ja: Messages = {
   download: {
     title: "T3 Code をダウンロード（macOS、Windows、Linux）| T3 Code",
     description:
-      "公式の T3 Code デスクトップアプリ（macOS、Windows、Linux）や、iOS・Android アプリをダウンロードできます。公式のダウンロードサイトは t3.codes だけです。",
+      "macOS、Windows、Linux 向けのテレメトリーのない T3 Code trulyopen フォークを GitHub Releases ページからダウンロードしてください。ストアの iOS および Android アプリはアップストリームのビルドであり、アップストリームのテレメトリーが残ります。",
     breadcrumb: "ダウンロード",
     heading: "T3 Code をダウンロード",
     channelLabel: "リリースチャンネル",

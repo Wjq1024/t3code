@@ -17,6 +17,6 @@ t3 triage --agent codex --model <model-id>
 t3 triage --agent antigravity
 ```
 
-The fork's triage playbook inspects and files issues in [Wjq1024/t3code](https://github.com/Wjq1024/t3code).
+The fork's embedded triage playbook inspects and files issues in [Wjq1024/t3code](https://github.com/Wjq1024/t3code). It is shipped with the app and CLI and is not fetched from the upstream repository's protected playbook file.
 
 Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; T3's managed ACP runtime does not include the standalone terminal CLI).

@@ -8,8 +8,10 @@ import pickerTemplate from "./frontendPicker.html?raw";
 import unavailableTemplate from "./frontendUnavailable.html?raw";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE = "https://t3.codes/docs/custom-frontends";
-export const TERMS = "https://t3.codes/terms-of-service#liability";
+export const GUIDE =
+  "https://github.com/Wjq1024/t3code/blob/trulyopen/docs/user/custom-frontends.md";
+export const TERMS =
+  "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/terms-of-service.astro";
 
 export function pickerHtml(source: string, error?: string) {
   return renderHtml(pickerTemplate, {

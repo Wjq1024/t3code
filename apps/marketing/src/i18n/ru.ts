@@ -72,7 +72,7 @@ export const ru: Messages = {
   download: {
     title: "Скачать T3 Code для macOS, Windows и Linux | T3 Code",
     description:
-      "Скачайте официальное десктопное приложение T3 Code для macOS, Windows или Linux либо приложения для iOS и Android. Единственный официальный сайт для загрузки: t3.codes.",
+      "Скачайте форк trulyopen T3 Code без телеметрии для macOS, Windows или Linux со страницы GitHub Releases. Приложения для iOS и Android из магазинов являются сборками upstream и сохраняют телеметрию upstream.",
     breadcrumb: "Скачать",
     heading: "Скачать T3 Code",
     channelLabel: "Канал релизов",

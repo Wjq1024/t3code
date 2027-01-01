@@ -21,7 +21,6 @@ import {
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
-  clearLegacyTelemetryClientId,
   canReuseCachedPlatformRegistration,
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
@@ -128,14 +127,6 @@ function makeBridge(
     },
   } as unknown as DesktopBridge;
 }
-
-describe("legacy browser storage cleanup", () => {
-  it("removes the legacy analytics device id key", () => {
-    const removed: string[] = [];
-    clearLegacyTelemetryClientId({ removeItem: (key) => removed.push(key) });
-    expect(removed).toEqual(["t3code:analytics-device-id"]);
-  });
-});
 
 describe("desktop SSH pairing", () => {
   it.effect(

@@ -75,7 +75,7 @@ export const sv: Messages = {
   download: {
     title: "Ladda ned T3 Code för macOS, Windows och Linux | T3 Code",
     description:
-      "Ladda ned den officiella skrivbordsappen T3 Code för macOS, Windows eller Linux, eller hämta apparna för iOS och Android. t3.codes är den enda officiella webbplatsen för nedladdning.",
+      "Ladda ned den telemetrifria trulyopen-forgen av T3 Code för macOS, Windows eller Linux från GitHub Releases-sidan. Apparna för iOS och Android i butikerna är upstream-byggen som behåller upstream-telemetri.",
     breadcrumb: "Ladda ned",
     heading: "Ladda ned T3 Code",
     channelLabel: "Releasekanal",

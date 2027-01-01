@@ -72,7 +72,7 @@ export const zh: Messages = {
   download: {
     title: "下载 T3 Code：macOS、Windows 和 Linux 版 | T3 Code",
     description:
-      "下载 T3 Code 官方桌面应用（macOS、Windows 或 Linux），或获取 iOS 和 Android 应用。t3.codes 是唯一的官方下载网站。",
+      "从 GitHub Releases 页面下载无遥测的 T3 Code trulyopen 分支版（macOS、Windows、Linux）。应用商店中的 iOS 和 Android 应用是上游构建，仍保留上游遥测。",
     breadcrumb: "下载",
     heading: "下载 T3 Code",
     channelLabel: "发布通道",

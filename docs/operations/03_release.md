@@ -1,71 +1,123 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
+This fork uses `.github/workflows/trulyopen-release.yml` and its reusable
+`.github/workflows/trulyopen-audit-round.yml` workflow. It publishes stable `vX.Y.Z` GitHub
+Releases only. Upstream `.github/workflows/release.yml`, nightly channels, npm launcher
+publishing, hosted web aliases, mobile OTA builds, and AUR automation are not part of this fork's
+release pipeline.
 
 ## Channels and triggers
 
-- **Stable (`channel=stable` on `main`, or pushing a `vX.Y.Z` tag):** Manual dispatch promotes the commit from the **highest published nightly version** using its base version unless overridden. Pushing a `vX.Y.Z` tag ships that exact commit. Finalization commits version bumps to `main` using `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`.
-- **Nightly (scheduled every 30 min when new commits exist and >=6 h elapsed, or manual `channel=nightly` on `main`):** Publishes a GitHub prerelease, `nightly` desktop updater channel, `nightly` npm dist-tag, hosted `nightly` web alias, and marketing site. Does not bump versions on `main`.
-  - Pause/resume automatic nightlies: `gh variable set PAUSE_NIGHTLY -b true -R Wjq1024/t3code` / `gh variable delete PAUSE_NIGHTLY -R Wjq1024/t3code`.
-- **Preview (`channel=preview`, any branch—default dispatch channel):** Exercises build, signing, notarization, and smoke tests into a **draft** GitHub release and skips npm, web, AUR, and announcements. **Never publish a preview draft or push a test tag**—there is no dry-run tag path (any non-nightly `v*` tag publishes stable), and published preview tags hide nightlies from the update feed. Rebase onto `main` before dispatching `preview`.
-- **PR macOS previews:** Applying the `preview:mac` label triggers a two-workflow split (`desktop-macos-preview.yml` builds the untrusted JS bundle; `desktop-macos-preview-publish.yml` checks author trust against `main`'s `.github/VOUCHED.td`, packages/signs using `main`, and publishes to rolling `desktop-preview`). One-shot per commit; label is removed automatically.
+- **Stable only (`workflow_dispatch`):** The workflow resolves an upstream stable release
+  (`vX.Y.Z`, excluding nightly and preview prereleases), de-telemetries it (or reuses an existing
+  `trulyopen` candidate), runs the independent audit loop, verifies the final candidate, and
+  publishes the fork's telemetry-free desktop and CLI artifacts under the same `vX.Y.Z` tag.
+- **Inputs:** `upstream_tag` (optional stable tag; defaults to the latest upstream stable release),
+  `skip_agent` and `source_ref` (audit an existing candidate and still run the full audit loop),
+  `force` (replace a published `vX.Y.Z` release after a full audit and verification),
+  `audit_rounds` (5 to 10; defaults to 5; extra rounds run automatically up to the 15-round cap
+  until a clean round), `model`, and `variant`.
+- **No scheduled trigger:** GitHub disables scheduled workflows on forks, so run it manually or
+  dispatch it from an external scheduler with the GitHub REST dispatch API.
+- **No nightly or preview channel:** This fork does not publish nightly desktop builds, nightly
+  CLI archives, preview update tracks, npm launcher packages, hosted web aliases, mobile app
+  builds, or OTA updates. Desktop auto-updates are hard-disabled; users download new desktop builds
+  manually from the fork's GitHub Releases.
 
 ## Critical release invariants
 
-- **Server self-update ordering:** Connected servers update to the exact client version by downloading the fork GitHub Release CLI archive (or using the fork CLI updater). Keep the release graph order strictly: `release` (CLI archives + `SHA256SUMS` + desktop installers) → `publish_cli` (`t3` npm launcher) → `deploy_web` (hosted channel alias). Never publish clients before the archives and npm launcher exist.
-- **Publishing is all or nothing:** `.github/scripts/publish-release.cjs` uploads every file to a draft, then makes it public. A re-run reuses the draft a failed attempt left. A release that is already public is never changed; to replace its files, delete the release first.
-- **Standalone CLI archives & Node pin:** `engines.node` in root `package.json` must stay exact (Node SEA builds reject mismatches). There is no macOS x64 CLI archive (SEA is unsupported there; x64 desktop uses Electron).
-- **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to verify forward migrations on packaged builds—never regenerate it on schema changes.
-- **Managed policy fixtures:** `apps/server/src/policy/fixtures/v*.json` are frozen policy snapshots from shipped releases—never edit or delete their keys on schema changes. On each stable release, copy `apps/server/src/policy/fixtures/current.json` to `vX.Y.Z.json` and freeze any new Windows Group Policy names in `apps/server/src/policy/policyTemplates.test.ts`.
-- **Hosted web & marketing:** Vercel Git auto-deployments stay disabled (`apps/{web,marketing}/vercel.ts`). Releases build with `--skip-domain` and alias `app.t3.codes` / `latest.app.t3.codes` (stable) or `nightly.app.t3.codes` + marketing (nightly) only after publication.
+- **Audit gate:** At least 5 independent audit rounds (dimensions A/B/C/D) must complete. The last
+  round must be clean on the final candidate commit, and the audited SHA must equal the source SHA
+  that is verified, built, and published. Any commit or source change after the last audited SHA
+  invalidates the run.
+- **Protected paths and audit loop:** Candidate edits must stay within the allowlist in
+  `DE-TELEMETRY.md`. The workflow rejects protected-path or history changes, reruns the static and
+  dynamic verification suites on the final candidate in a clean checkout, and fails closed on
+  failed repairs, invalid reports, timeouts, or mismatched audit state.
+- **No updater feed or embedded publish config:** Packaged desktop builds are unsigned and must
+  carry no `app-update.yml`, `latest.yml`, or other electron-updater metadata. Server, CLI, and
+  SSH runner updates resolve from the fork's `vX.Y.Z` GitHub Releases
+  (`CLI_RELEASE_REPOSITORY = "Wjq1024/t3code"`), not npm or upstream package managers.
+- **Publishing is all or nothing:** The publish job validates the final audit gate, checks the
+  expected asset set and `SHA256SUMS`, scans extracted CLI archives for telemetry, creates or
+  retargets the fork's `vX.Y.Z` tag at the verified source, stages a draft release, then makes it
+  public. A release that is already public is never changed; `force=true` stages replacements under
+  a temporary draft tag and verifies them before removing the old release.
+- **Standalone CLI archives & Node pin:** `engines.node` in root `package.json` must stay exact
+  (Node SEA builds reject mismatches). There is no macOS x64 CLI archive (SEA is unsupported
+  there; x64 desktop uses Electron).
+- **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to
+  verify forward migrations on packaged builds. Never regenerate it on schema changes.
+- **Managed policy fixtures:** `apps/server/src/policy/fixtures/v*.json` are frozen policy
+  snapshots from shipped releases. Never edit or delete their keys on schema changes. On each
+  stable release, copy `apps/server/src/policy/fixtures/current.json` to `vX.Y.Z.json` and freeze
+  any new Windows Group Policy names in
+  `apps/server/src/policy/policyTemplates.test.ts`.
+- **Marketing and docs:** Marketing/docs metadata must keep pointing at fork-owned resources
+  (`Wjq1024/t3code`, fork Releases, and fork legal pages), not upstream `t3.codes` installers.
+  Hosted `app.t3.codes` remains only as the T3 Connect hosted web client referenced by user docs.
 
-## Update feed
+## Update behavior
 
-The desktop updater takes the higher version from GitHub's `releases.atom` and the `update-feed` release's `nightly.json`. It can also scan the GitHub API if Atom has no nightly. **Never delete the `update-feed` release.**
-
-- **Retrying a release.** Once a higher nightly ships, start a fresh run on `main`. Retrying an older run can use an old workflow that predates the rollback check.
-- **Pointer failure.** Each nightly and unpaused scheduled run checks `nightly.json` against the highest published nightly version and verifies repairs at the public download URL. Check the download and the GitHub release assets if verification fails. The next scheduled run retries the repair.
-- **Atom warning.** Older installs rely on the first nightly among GitHub's ten most recent tags. GitHub can lag just after publication. If the warning persists, inspect the tags in the job log. Only remove confirmed stray tags. Converting a release to a draft leaves its tag in place.
-- **To pull a bad nightly:** delete its release and tag, run `gh release delete-asset update-feed nightly.json` (so installs fall back until the next tick rewrites it), and move npm's `nightly` dist-tag back with `npm dist-tag add t3@<last-good> nightly`.
+- **Desktop:** Auto-updates are disabled in production builds. Users install newer fork builds
+  manually from the fork's GitHub Releases.
+- **CLI and background service:** `t3 update` and the server update UI resolve stable releases
+  from the fork's GitHub Releases index. There is no npm registry lookup, nightly channel, or
+  cross-track update.
+- **Providers:** Provider CLI installation and updates remain available per environment and are
+  independent of the T3 Code release channel.
 
 ## T3 Connect relay deployment
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches. After editing a secret/variable, manually run **Deploy T3 Connect relay** (with `force` unchecked).
+`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See
+[infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets.
+Keep `.env.example` in sync with `production` public identifiers so preview builds work off
+non-`main` branches. After editing a secret/variable, manually run **Deploy T3 Connect relay** (with
+`force` unchecked).
 
 Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up on unlabel/close).
 
 ### Managed tunnel cleanup rollout
 
-`RELAY_TUNNEL_CLEANUP_MODE` and `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` accept `off` (default), `dry-run`, or `enabled` and take effect on the next relay deploy (without `force`). Monitor `relay.managed_endpoint_reaper.sweep` spans in Axiom. To stop cleanup during an incident, set the mode to `off` and redeploy the relay.
+`RELAY_TUNNEL_CLEANUP_MODE` and `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` accept `off` (default), `dry-run`,
+or `enabled` and take effect on the next relay deploy (without `force`). To stop cleanup during an
+incident, set the mode to `off` and redeploy the relay.
 
-## Mobile releases
+## Upstream-only release notes (not applicable to this fork)
 
-- **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
-- **Android APK mirror:** `.github/workflows/mobile-android-apk.yml` polls Google Play Alpha hourly and mirrors new Play-signed universal APKs to `android-beta-<build-number>` prereleases (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`). Nightlies attach the latest internal-testing APK when available.
+The following upstream release behavior is intentionally not used here. Keep these notes only as
+reference for upstream workflows that may still exist in the repository:
 
-## Windows payload topology and update validation
+- **Nightly/preview channels:** Upstream `.github/workflows/release.yml` publishes nightly and
+  preview releases, npm `t3` launcher dist-tags, hosted web aliases, and marketing deployments.
+  This fork runs none of those jobs.
+- **Mobile releases:** Upstream iOS TestFlight/App Store builds, Android APK mirroring, and EAS OTA
+  updates are not published by this fork. Upstream mobile store apps retain upstream telemetry.
+- **AUR publishing:** `.github/workflows/publish-aur.yml` is gated to `pingdotgg/t3code`. Fork AUR
+  recipes under `packaging/aur` are manual, optional tools and are not invoked by
+  `trulyopen-release.yml`.
+- **npm OIDC trusted publishing:** The fork does not publish the `t3` npm launcher.
+- **Apple signing and notarization / Azure Trusted Signing:** The fork release workflow builds
+  unsigned preview-channel desktop artifacts. Configure and enable signing only if a future fork
+  policy explicitly adds it.
 
-Windows packages the bundled server in `resources/server.asar`, with native modules and large web assets in `server.asar.unpacked` (updates reuse the assets when they did not change), and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.
+## Windows payload topology
 
-## One-time credentials setup
-
-### npm OIDC trusted publishing
-
-Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workflows/release.yml` (the workflow publishes only the `t3` launcher tarball via `npm publish --provenance`). Set the publisher's environment to `production`, which `publish_cli` declares.
-
-### Apple signing and notarization (macOS)
-
-- **Secrets:** `CSC_LINK` (base64 `.p12`), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `MACOS_PROVISIONING_PROFILE` (base64 profile for `com.t3tools.t3code` with Associated Domains).
-- **Variables:** `APPLE_TEAM_ID`, optional `CLERK_PASSKEY_RP_DOMAINS`.
-- The packager only enables passkey entitlements (`keychain-access-groups`, `com.apple.developer.web-browser.public-key-credential`) present in the provisioning profile; regenerate and re-upload `MACOS_PROVISIONING_PROFILE` after Apple approves managed capabilities. Complete Clerk AASA setup per [Connect setup](./02_connect-setup.md#desktop-passkeys).
-
-### Azure Trusted Signing (Windows)
-
-Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, and `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` with an Entra service principal granted Trusted Signing permissions.
+Windows packages the bundled server in `resources/server.asar`, with native modules and large web
+assets in `server.asar.unpacked`, and embeds the matching-architecture Linux CLI archive as
+`resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package
+smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded).
+`scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at
+build time.
 
 ## Ongoing stable release checklist
 
-1. Verify the latest nightly (desktop launch, the fork release version check, remote server update + DB migration smoke test).
-2. Dispatch **Release** on `main` with `channel=stable` (leave `version` blank unless overriding the nightly's base version).
-3. Confirm the commit `Preflight` reports matches the verified nightly, then verify `release` → `publish_cli` → `deploy_web` all succeed.
-4. Smoke-test the published artifacts.
+1. Dispatch **TrulyOpen release** from the fork's Actions tab with the desired stable upstream tag
+   and at least 5 audit rounds (or `skip_agent` with `source_ref=trulyopen` for an already prepared
+   candidate).
+2. Confirm at least 5 audit rounds complete with a clean final round whose audited SHA matches the
+   verified source SHA, and that the clean verification and push jobs succeed.
+3. Confirm the fork's `vX.Y.Z` GitHub release is published with desktop installers, CLI archives,
+   and `SHA256SUMS`, and with no updater metadata assets.
+4. Smoke-test the published artifacts: desktop launch, CLI install/update, T3 Connect login, and a
+   forward database migration from the previous release.
