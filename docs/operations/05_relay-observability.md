@@ -25,4 +25,5 @@ Threshold monitors in [`infra/relay/src/monitoring.ts`](../../infra/relay/src/mo
 
 The trulyopen fork does not accept, forward or store mobile app telemetry. The relay's
 `/v1/mobile/observe` endpoint remains only for API compatibility and discards valid requests
-without any outbound HTTP call or storage.
+without any outbound HTTP call, storage, or span annotation of project identifiers, signal names,
+outcomes or payload sizes.

@@ -1,4 +1,4 @@
-/* oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-timers -- plain callbacks both mobile clients run outside an Effect runtime */
+/* oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- plain callbacks both mobile clients run outside an Effect runtime */
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -59,37 +59,6 @@ export function appStoreUpdate(
     return null;
   }
   return release.version;
-}
-
-/**
- * Looks the running app up by its own bundle id, so development and preview builds, which have
- * no store listing, are never offered an update.
- */
-export async function fetchAppStoreUpdate(device: {
-  readonly bundleId: string;
-  readonly appVersion: string;
-  readonly osVersion: string;
-}): Promise<string | null> {
-  const now = Date.now();
-  // Apple caches each lookup URL for a day, so the hour is part of it.
-  const response = await fetch(
-    `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(device.bundleId)}&hour=${Math.floor(now / HOUR_MS)}`,
-  );
-  if (!response.ok) throw new Error(`App Store lookup failed with ${response.status}.`);
-  return appStoreUpdate(await response.json(), { ...device, now });
-}
-
-/** Wraps `check` so launches and foregrounds can all call it; it runs once an hour, or after a failure. */
-export function createHourlyCheck(check: () => Promise<void>): () => void {
-  let checkedAt = Number.NEGATIVE_INFINITY;
-  return () => {
-    const now = Date.now();
-    if (now - checkedAt < HOUR_MS) return;
-    checkedAt = now;
-    check().catch(() => {
-      checkedAt = Number.NEGATIVE_INFINITY;
-    });
-  };
 }
 
 export const ReviewPromptHistory = Schema.Struct({

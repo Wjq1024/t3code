@@ -1481,7 +1481,8 @@ const RelayHooksGroup = HttpApiGroup.make("hooks")
 export const RelayMobileTelemetrySignal = Schema.Literals(["logs", "metrics", "traces"]);
 export type RelayMobileTelemetrySignal = typeof RelayMobileTelemetrySignal.Type;
 
-// expo-observe appends `<easProjectId>/v1/<signal>` to its endpoint URL and cannot send credentials.
+// Legacy mobile telemetry path kept for API compatibility. The trulyopen fork validates and
+// discards these requests without forwarding, storing, or annotating mobile telemetry metadata.
 const RelayMobileTelemetryParams = Schema.Struct({
   projectId: Schema.String.check(Schema.isGUID()),
   signal: RelayMobileTelemetrySignal,
@@ -1492,7 +1493,10 @@ const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
       params: RelayMobileTelemetryParams,
     }),
   )
-  .annotate(OpenApi.Description, "Receive mobile app telemetry from expo-observe.");
+  .annotate(
+    OpenApi.Description,
+    "Legacy mobile telemetry route; the trulyopen fork discards requests without storage or forwarding.",
+  );
 
 // Clerk signs with Svix headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")

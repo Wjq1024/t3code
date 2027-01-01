@@ -29,7 +29,7 @@ Projects and the phone open once one agent is ready. Click **Start** then, or **
 
 ## Phone
 
-Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Connect on both devices. If T3 Connect is unavailable or disabled by policy, pair with a code from **Settings → Sharing & access**.
+Select **Set up** and scan the QR code to open the fork install notes and mobile app warning. This fork publishes no mobile app builds; upstream iOS and Android apps retain upstream telemetry. Then sign in to T3 Connect on both devices. If T3 Connect is unavailable or disabled by policy, pair with a code from **Settings → Sharing & access**.
 
 ## Projects and conversation import
 

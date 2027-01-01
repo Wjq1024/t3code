@@ -367,7 +367,7 @@ export const layer = Api.make(
       Layer.provideMerge(layerConfig),
     );
 
-    // Fails open: a limiter outage must not drop webhooks or app telemetry.
+    // Fails open: a limiter outage must not drop webhooks or the legacy mobile route.
     const allowWith =
       (
         limiter: typeof hookRateLimit,
@@ -407,10 +407,7 @@ export const layer = Api.make(
     const layerMobileTelemetry = MobileTelemetry.layer.pipe(
       Layer.provide(
         Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
-          allow: allowWith(
-            mobileTelemetryRateLimit,
-            "relay.mobile_telemetry.rate_limiter_failed_open",
-          ),
+          allow: allowWith(mobileTelemetryRateLimit, "relay.rate_limiter_failed_open"),
         }),
       ),
     );

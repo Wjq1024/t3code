@@ -33,6 +33,8 @@ The only official T3 Code websites and distributions are:
 - CLI package: [`t3` on npm](https://www.npmjs.com/package/t3)
 - Mobile apps: [iOS App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) and [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code)
 
+> **Notice for trulyopen users:** These are upstream T3 Tools channels, not builds from this fork. The upstream npm package, desktop releases, and mobile apps retain upstream telemetry. Telemetry-free desktop and CLI downloads for the trulyopen fork are published only on the [Wjq1024/t3code Releases page](https://github.com/Wjq1024/t3code/releases).
+
 ## Contact
 
 For trademark permission requests or to report unauthorized use or impersonation, contact [legal@t3.tools](mailto:legal@t3.tools).

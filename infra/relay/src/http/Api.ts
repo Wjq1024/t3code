@@ -91,6 +91,28 @@ import { withSpanAttributes } from "../observability.ts";
 import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
 import * as RelayDb from "../db.ts";
 
+const REDACTED_MOBILE_TELEMETRY_URL = "/v1/mobile/observe/redacted";
+
+const relayRoutedSegments = (url: string): Array<string> => {
+  const path = url.replace(/^https?:\/\/.*?\//, "/").split(/[?#;]/, 1)[0] ?? "";
+  let decoded = path;
+  try {
+    decoded = decodeURI(path.replaceAll("%25", "%2525"));
+  } catch {
+    // The router rejects a malformed escape; still match the undecoded segments.
+  }
+  return decoded.split("/").filter((segment) => segment !== "");
+};
+
+const isRelayMobileTelemetryPath = (url: string): boolean => {
+  const [version, mobile, observe] = relayRoutedSegments(url);
+  return (
+    version?.toLowerCase() === "v1" &&
+    mobile?.toLowerCase() === "mobile" &&
+    observe?.toLowerCase() === "observe"
+  );
+};
+
 // Delegated IDs exceed the router's default 100-character limit; match the environment server.
 export const RELAY_HTTP_ROUTER_CONFIG = {
   maxParamLength: 512,
@@ -197,7 +219,9 @@ const relayRequestDeadline = <E, R>(
           const request = yield* HttpServerRequest.HttpServerRequest;
           yield* Effect.logError("relay request exceeded deadline", {
             "http.method": request.method,
-            "http.url": request.url,
+            "http.url": isRelayMobileTelemetryPath(request.url)
+              ? REDACTED_MOBILE_TELEMETRY_URL
+              : request.url,
             "relay.request.deadline_ms": deadlineMs,
           });
           yield* Effect.annotateCurrentSpan({
@@ -242,9 +266,10 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const isHook = isRelayHookPath(request.url);
-  // The span sees a copy of the request without the caller's address or user agent: the edge
-  // location above is enough to tell where users are. Hook URLs carry a secret token, so their
-  // copy is redacted too, and a webhook sender's trace context is dropped so it cannot pick the
+  const isMobileTelemetry = isRelayMobileTelemetryPath(request.url);
+  // The span drops the caller's address and user agent; edge location above is enough. Hook URLs
+  // carry a secret token and the legacy mobile route carries project and signal identifiers, so
+  // both copies are redacted. A webhook sender's trace context is dropped so it cannot pick the
   // trace our relay and environment spans land in. The route still receives the original.
   const spanRequest = request.modify({
     remoteAddress: Option.none(),
@@ -254,7 +279,11 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
         (name) => PRIVATE_REQUEST_HEADER.test(name) || (isHook && SENDER_TRACE_HEADER.test(name)),
       ),
     ),
-    ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
+    ...(isHook
+      ? { url: redactRelayHookUrl(request.url) }
+      : isMobileTelemetry
+        ? { url: REDACTED_MOBILE_TELEMETRY_URL }
+        : {}),
   });
   return yield* HttpMiddleware.tracer(
     annotateRelayEdgeLocation.pipe(

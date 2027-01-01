@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { RelayApi, type RelayMobileTelemetrySignal } from "@t3tools/contracts/relay";
+import { RelayApi } from "@t3tools/contracts/relay";
 
 /** Observe splits batches the endpoint answers 413 for, so this only bounds one request. */
 export const MOBILE_TELEMETRY_MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -24,7 +24,6 @@ export class MobileTelemetry extends Context.Service<
   {
     readonly handle: (
       request: HttpServerRequest.HttpServerRequest,
-      params: { readonly projectId: string; readonly signal: RelayMobileTelemetrySignal },
     ) => Effect.Effect<HttpServerResponse.HttpServerResponse>;
   }
 >()("t3code-relay/mobileTelemetry/MobileTelemetry") {}
@@ -53,23 +52,11 @@ const hasNoBody = (request: HttpServerRequest.HttpServerRequest) =>
 const make = Effect.gen(function* () {
   const rateLimiter = yield* MobileTelemetryRateLimiter;
 
-  const handle = Effect.fn("relay.mobile_telemetry.ingest")(function* (
-    request: HttpServerRequest.HttpServerRequest,
-    {
-      projectId,
-      signal,
-    }: { readonly projectId: string; readonly signal: RelayMobileTelemetrySignal },
-  ) {
-    const outcome = (value: string) =>
-      Effect.annotateCurrentSpan({ "relay.mobile_telemetry.outcome": value });
-    yield* Effect.annotateCurrentSpan({
-      "relay.mobile_telemetry.project_id": projectId,
-      "relay.mobile_telemetry.signal": signal,
-    });
-
+  // Trulyopen fork: this legacy route stays for API compatibility only. It discards requests
+  // without forwarding, storing, or annotating mobile telemetry metadata on relay spans.
+  const handle = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
     const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
     if (!(yield* rateLimiter.allow(clientIp))) {
-      yield* outcome("rate_limited");
       return errorResponse(429, "rate_limited", {
         "retry-after": String(MOBILE_TELEMETRY_RATE_LIMIT.periodSeconds),
       });
@@ -82,13 +69,9 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.result);
     if (Result.isFailure(read)) {
       const tooLarge = read.failure._tag === "BodyTooLarge";
-      yield* outcome(tooLarge ? "body_too_large" : "body_unreadable");
       return errorResponse(tooLarge ? 413 : 400, tooLarge ? "body_too_large" : "invalid_body");
     }
-    yield* Effect.annotateCurrentSpan({ "relay.mobile_telemetry.bytes": read.success });
 
-    // Trulyopen fork: mobile telemetry is never forwarded, symbolicated or stored.
-    yield* outcome("discarded");
     return HttpServerResponse.empty({ status: 200 });
   });
 
@@ -103,6 +86,6 @@ export const layerApi = HttpApiBuilder.group(
   "mobileTelemetry",
   Effect.fnUntraced(function* (handlers) {
     const telemetry = yield* MobileTelemetry;
-    return handlers.handleRaw("ingest", ({ request, params }) => telemetry.handle(request, params));
+    return handlers.handleRaw("ingest", ({ request }) => telemetry.handle(request));
   }),
 );

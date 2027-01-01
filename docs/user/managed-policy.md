@@ -152,7 +152,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Updates
 
-- Desktop auto-updates are hard-disabled in trulyopen builds. Update policies (`mode`, `feedUrl`, `allowNightly`) are accepted for compatibility but ignored; download desktop and CLI updates from the fork's GitHub Releases instead.
+- Desktop auto-updates are hard-disabled in trulyopen builds. Managed update policies remain enforced for `t3 update` and remote server updates: `mode: "off"` refuses updates, `feedUrl` selects the update mirror, and `allowNightly: false` blocks nightly and preview channels. Download desktop builds from the fork's GitHub Releases and update the CLI with `t3 update` from the fork's GitHub Releases.
 
 ## What a policy does not cover
 
