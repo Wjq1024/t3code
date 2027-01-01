@@ -10,8 +10,8 @@
 
 <p align="center">
   <a href="https://github.com/Wjq1024/t3code/releases/latest"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
+  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS (upstream build)</a> ·
+  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android (upstream build)</a> ·
   <a href="https://app.t3.codes">Web</a> ·
   <a href="./docs/README.md">Docs</a> ·
   <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
@@ -57,17 +57,17 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.ps1 | iex
 ```
 
-The fork's CLI archives are published only in its GitHub Releases; do not use the upstream `npx t3` packages.
+The fork's CLI archives are published only in its GitHub Releases; do not use the upstream npm packages, which install a telemetry-enabled upstream build.
 
 ### Phone
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+This fork does not publish its own mobile app builds. The upstream [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) and [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code) apps retain upstream telemetry, so use them only if you accept that. Then follow [remote access](./docs/user/remote-access.md) to connect a phone to your computer.
 
 ### Sign in to an agent
 
 T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers fork release archives, AppImage, WSL, and the upstream mobile build warning.
 
 ## "Wait, what are you selling me?"
 

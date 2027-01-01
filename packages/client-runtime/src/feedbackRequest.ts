@@ -25,19 +25,19 @@ export function feedbackRequestDisplay(
         ? { kind: "pending" }
         : { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
     case "sent":
-      return { kind: "answered", outcome: "sent", label: resolve(msg("Sent")) };
+      return { kind: "answered", outcome: "sent", label: resolve(msg("Saved")) };
     case "declined":
-      return { kind: "answered", outcome: "not-sent", label: resolve(msg("Not sent")) };
+      return { kind: "answered", outcome: "not-sent", label: resolve(msg("Discarded")) };
     case "cancelled":
       return {
         kind: "answered",
         outcome: "not-sent",
-        label: resolve(msg("Closed without sending")),
+        label: resolve(msg("Not uploaded")),
       };
   }
 }
 
-/** Exactly what Send sends: the outline, or with the conversation included, its text too. */
+/** Exactly what Save stores: the outline, or with the conversation included, its text too. */
 export function feedbackCardPreview(
   item: Pick<FeedbackRequestItem, "preview" | "conversationTrace">,
   includeConversation: boolean,
@@ -161,5 +161,5 @@ export function feedbackRequestFailureMessage(failure: unknown, resolve: M = mSo
     "message" in failure &&
     typeof failure.message === "string"
     ? failure.message
-    : resolve(msg("Could not send your answer. Try again."));
+    : resolve(msg("Could not save your answer. Try again."));
 }

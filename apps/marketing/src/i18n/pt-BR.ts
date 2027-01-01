@@ -88,6 +88,8 @@ export const ptBR: Messages = {
       "Para atualizar pelo aplicativo, instale o pacote .deb ou execute o AppImage diretamente. Cópias extraídas não podem se atualizar sozinhas.",
     mobile: "Mobile",
     iphoneIpad: "iPhone e iPad",
+    mobileStoreWarning:
+      "Este fork não publica builds móveis. Os aplicativos da App Store e do Google Play acima são builds upstream que mantêm a telemetria upstream.",
     terminal: "Terminal",
     tryOnce: "Ou experimente uma vez sem instalar:",
     allBuilds: "Todas as versões estão na {link}",

@@ -84,6 +84,8 @@ export const zh: Messages = {
       "如需在应用内更新，请安装 .deb 软件包或直接运行 AppImage。解压后的副本无法自行更新。",
     mobile: "移动端",
     iphoneIpad: "iPhone 和 iPad",
+    mobileStoreWarning:
+      "此分支不发布移动应用构建。上面的 App Store 和 Google Play 应用是保留上游遥测的上游构建。",
     terminal: "终端",
     tryOnce: "或者无需安装，直接试用一次：",
     allBuilds: "所有版本都在 {link}",

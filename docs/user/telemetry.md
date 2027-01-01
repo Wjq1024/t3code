@@ -1,8 +1,8 @@
 # Privacy and diagnostics
 
-This trulyopen build removes T3 Code's product telemetry. It sends no product analytics, automatic error reports, relay connection traces or mobile crash reports, and it does not create or persist an anonymous install ID. **Settings → General → Privacy & telemetry** is gone, and the server's telemetry service is permanently off.
+This trulyopen build removes T3 Code's product telemetry. It sends no product analytics, automatic error reports, relay connection traces or mobile crash reports, and it does not create or persist an anonymous install ID. Existing installs best-effort delete legacy local analytics identifiers on startup. **Settings → General → Privacy & telemetry** is gone, and the server's telemetry service is permanently off.
 
-T3's own agent feedback records stay on your machine and are not uploaded. The Codex provider's `/feedback` slash command is a separate provider feature: when you explicitly invoke it, Codex sends that thread and its logs to OpenAI. Agent activity publishing for mobile notifications is a separate feature you control under **Settings → Sharing & access → Publish agent activity**.
+T3's own agent feedback records and the feedback report card stay on your machine and are never uploaded by this fork. The Codex provider's `/feedback` slash command is a separate provider feature: when you explicitly invoke it, Codex sends that thread and its logs to OpenAI. Agent activity publishing for mobile notifications is a separate feature you control under **Settings → Sharing & access → Publish agent activity**.
 
 ## Local diagnostics
 

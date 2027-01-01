@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/in
 irm https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.ps1 | iex
 ```
 
-Set `T3CODE_VERSION=<ver>` to pin a version. The fork downloads CLI archives from its GitHub Releases; do not use the upstream `npx t3` packages or nightly channel.
+Set `T3CODE_VERSION=<ver>` to pin a version. The fork downloads CLI archives from its GitHub Releases and publishes stable releases only; do not use the upstream npm packages or nightly channel.
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |
@@ -64,10 +64,10 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+This fork does not publish its own mobile app builds. The upstream [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) and [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code) listings (also shown in **Settings → About → Mobile app**) are upstream builds that retain upstream telemetry. Use them only if you accept that. A phone connects to a server on another machine via [remote access](./remote-access.md).
 
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/Wjq1024/t3code/releases?q=android-beta-).
-- If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
+- The fork publishes stable CLI and desktop releases only; there are no fork nightly or Android beta builds.
+- If an upstream mobile build crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
 
 ## Providers
 

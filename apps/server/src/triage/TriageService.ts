@@ -18,7 +18,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { buildTriageAppPrompt, type TriageSourceClone } from "./triagePrompt.ts";
 import { triageSourceCacheDir, writeTriageSession } from "./triageSession.ts";
 
-const T3CODE_REPOSITORY_URL = "https://github.com/pingdotgg/t3code";
+const T3CODE_REPOSITORY_URL = "https://github.com/Wjq1024/t3code";
 
 // No tty: a credential prompt would hang until the timeout, so git must fail
 // instead. An empty GIT_ASKPASS also skips core.askPass and SSH_ASKPASS helpers.
@@ -65,8 +65,9 @@ export const pickSourceRef = (lsRemoteOutput: string, version: string) => {
   // Annotated tags list the tag object first and the commit as `^{}`.
   const tagCommit = commits.get(`refs/tags/${tag}^{}`) ?? commits.get(`refs/tags/${tag}`);
   if (tagCommit !== undefined) return { ref: tag, commit: tagCommit };
-  const mainCommit = commits.get("refs/heads/main");
-  return mainCommit === undefined ? undefined : { ref: "main", commit: mainCommit };
+  const defaultRef = commits.has("refs/heads/trulyopen") ? "trulyopen" : "main";
+  const defaultCommit = commits.get(`refs/heads/${defaultRef}`);
+  return defaultCommit === undefined ? undefined : { ref: defaultRef, commit: defaultCommit };
 };
 
 const make = Effect.gen(function* () {

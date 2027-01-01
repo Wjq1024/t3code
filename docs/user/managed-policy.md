@@ -152,9 +152,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Updates
 
-- `mode`: `"auto"` or `"off"` (when updates are managed externally).
-- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
-- `allowNightly: false`: Disables the nightly channel.
+- Desktop auto-updates are hard-disabled in trulyopen builds. Update policies (`mode`, `feedUrl`, `allowNightly`) are accepted for compatibility but ignored; download desktop and CLI updates from the fork's GitHub Releases instead.
 
 ## What a policy does not cover
 

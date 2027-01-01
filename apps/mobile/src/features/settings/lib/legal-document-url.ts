@@ -1,10 +1,11 @@
-const DEFAULT_MARKETING_SITE_URL = "https://t3.codes";
+const DEFAULT_LEGAL_DOCUMENT_BASE_URL =
+  "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages";
 
-function resolveMarketingSiteUrl(override: string | undefined): URL {
+function resolveLegalDocumentBaseUrl(override: string | undefined): URL {
   try {
-    const url = new URL(override?.trim() || DEFAULT_MARKETING_SITE_URL);
+    const url = new URL(override?.trim() || DEFAULT_LEGAL_DOCUMENT_BASE_URL);
     if (url.protocol !== "https:" && url.protocol !== "http:") {
-      return new URL(DEFAULT_MARKETING_SITE_URL);
+      return new URL(DEFAULT_LEGAL_DOCUMENT_BASE_URL);
     }
 
     url.search = "";
@@ -12,20 +13,22 @@ function resolveMarketingSiteUrl(override: string | undefined): URL {
     url.pathname = `${url.pathname.replace(/\/+$/, "")}/`;
     return url;
   } catch {
-    return new URL(DEFAULT_MARKETING_SITE_URL);
+    return new URL(DEFAULT_LEGAL_DOCUMENT_BASE_URL);
   }
 }
 
-const MARKETING_SITE_URL = resolveMarketingSiteUrl(process.env.EXPO_PUBLIC_MARKETING_SITE_URL);
+const LEGAL_DOCUMENT_BASE_URL = resolveLegalDocumentBaseUrl(
+  process.env.EXPO_PUBLIC_LEGAL_DOCUMENT_BASE_URL ?? process.env.EXPO_PUBLIC_MARKETING_SITE_URL,
+);
 
-function marketingSiteDocumentUrl(path: string): string {
-  return new URL(path, MARKETING_SITE_URL).toString();
+function legalDocumentUrl(path: string): string {
+  return new URL(path, LEGAL_DOCUMENT_BASE_URL).toString();
 }
 
-const PRIVACY_POLICY_URL = marketingSiteDocumentUrl("privacy-policy");
-const SECURITY_POLICY_URL = marketingSiteDocumentUrl("security-policy");
-const TERMS_OF_SERVICE_URL = marketingSiteDocumentUrl("terms-of-service");
-export const LEGAL_URL = marketingSiteDocumentUrl("legal");
+const PRIVACY_POLICY_URL = legalDocumentUrl("privacy-policy.astro");
+const SECURITY_POLICY_URL = legalDocumentUrl("security-policy.astro");
+const TERMS_OF_SERVICE_URL = legalDocumentUrl("terms-of-service.astro");
+export const LEGAL_URL = legalDocumentUrl("legal.astro");
 
 const ALLOWED_LEGAL_DOCUMENT_URLS = [
   LEGAL_URL,

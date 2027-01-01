@@ -90,6 +90,8 @@ export const pl: Messages = {
       "Aby korzystać z aktualizacji w aplikacji, zainstaluj pakiet .deb lub uruchom plik AppImage bezpośrednio. Rozpakowane kopie nie mogą się same aktualizować.",
     mobile: "Mobile",
     iphoneIpad: "iPhone i iPad",
+    mobileStoreWarning:
+      "Ten fork nie publikuje kompilacji mobilnych. Powyższe aplikacje w App Store i Google Play to kompilacje upstream, które zachowują telemetrię upstream.",
     terminal: "Terminal",
     tryOnce: "Albo wypróbuj bez instalacji:",
     allBuilds: "Wszystkie wersje znajdziesz na: {link}",

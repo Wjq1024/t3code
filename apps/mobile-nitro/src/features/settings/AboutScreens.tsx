@@ -368,14 +368,17 @@ export function LicenseDetailScreen() {
   );
 }
 
-const LEGAL_URL = "https://t3.codes/legal";
+const LEGAL_DOCUMENT_BASE_URL =
+  "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages";
 
-// apps/mobile's legal-document-url allow list: the legal index and the pages it links to.
+export const LEGAL_URL = `${LEGAL_DOCUMENT_BASE_URL}/legal.astro`;
+
+// apps/mobile's legal-document-url allow list: the fork legal index and the pages it links to.
 const LEGAL_DOCUMENT_URLS = [
   LEGAL_URL,
-  "https://t3.codes/privacy-policy",
-  "https://t3.codes/terms-of-service",
-  "https://t3.codes/security-policy",
+  `${LEGAL_DOCUMENT_BASE_URL}/privacy-policy.astro`,
+  `${LEGAL_DOCUMENT_BASE_URL}/terms-of-service.astro`,
+  `${LEGAL_DOCUMENT_BASE_URL}/security-policy.astro`,
 ];
 
 function isLegalDocumentUrl(value: string): boolean {

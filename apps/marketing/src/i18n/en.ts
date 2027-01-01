@@ -84,6 +84,8 @@ export const en = {
       "For in-app updates, install the .deb or run the AppImage directly. Extracted copies cannot update themselves.",
     mobile: "Mobile",
     iphoneIpad: "iPhone & iPad",
+    mobileStoreWarning:
+      "This fork publishes no mobile builds. The App Store and Google Play apps above are upstream builds that retain upstream telemetry.",
     terminal: "Terminal",
     tryOnce: "Or try it once without installing:",
     allBuilds: "All builds are on the {link}",

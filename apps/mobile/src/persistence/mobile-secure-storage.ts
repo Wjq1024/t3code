@@ -43,7 +43,10 @@ const make = MobileSecureStorage.of({
   ),
   removeItem: Effect.fn("MobileSecureStorage.removeItem")((key) =>
     Effect.tryPromise({
-      try: () => SecureStore.deleteItemAsync(key),
+      try: () =>
+        typeof SecureStore.deleteItemAsync === "function"
+          ? SecureStore.deleteItemAsync(key)
+          : Promise.resolve(),
       catch: (cause) => new MobileSecureStorageError({ operation: "delete", key, cause }),
     }),
   ),

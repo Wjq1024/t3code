@@ -4,20 +4,20 @@ T3 Code clients and servers can run on different machines and must share a compa
 
 ## Update everything at once
 
-On a machine that is always on (up about 22 hours a day for two of the last three days), the desktop app and the T3 Code background service download updates for their current track in advance. On other machines, such as laptops and new installs, updates download when you choose to update. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day. The desktop app also waits for you when Windows or NetworkManager marks the connection as metered.
+This trulyopen fork disables desktop auto-updates. Packaged desktop builds never poll or apply an updater feed, so download a newer desktop build from the fork's [GitHub Releases](https://github.com/Wjq1024/t3code/releases) and install it manually. The background service and CLI update from fork GitHub Releases with `t3 update`.
 
-Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
+Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers and behind servers.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
 - Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
-- Choose **Later** on the desktop restart countdown to restart when ready.
+- Relaunch the desktop app yourself after installing a newer fork build.
 
-## Switch between Stable and Nightly
+## Release channels
 
-In the desktop app, change **Settings → About → Update track** to switch connected machines together.
+This fork publishes stable releases only. There is no Nightly or preview update track, and no fork mobile app builds.
 
-- Moving a background service to an older Stable release requires running `t3 update --channel stable --allow-downgrade` on that host.
-- A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
+- Moving a background service to an older release requires running `t3 update --allow-downgrade` on that host.
+- A downgrade is blocked if the machine's database has schema changes the target release doesn't support yet.
 
 ## Continue threads after restarts
 
@@ -33,10 +33,10 @@ In the desktop app, change **Settings → About → Update track** to switch con
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
 | Installed `t3` CLI                  | Run `t3 update <version>` on the host (then `t3 service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx t3@<version>` and your usual flags.                            |
-| Package manager (Nix, AUR)          | Update via your package manager.                                                                      |
+| Upstream package-manager install    | Not supported for this fork. Install the fork CLI with its install script from GitHub Releases.       |
+| Desktop app                         | Download and install the newer build from the fork GitHub Releases page manually.                     |
 
-Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
+Server update checks resolve releases from the fork's GitHub Releases, not the npm registry or upstream package managers.
 
 ## Update providers
 
@@ -47,8 +47,8 @@ Turn on **Automatically update provider CLIs** (**Automatic updates** on mobile)
 ## Mobile updates
 
 - Update connected environments and providers from **Settings → Environments** on mobile. A provider's own page in **Settings → Providers** can also install a recommended version and copy the update command, and **Update all** at the top of **Providers** updates every provider that is behind on the environments you have selected. It leaves out environments you can only view and installations T3 Code can't update itself, and it is hidden while a project is selected.
-- Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
-- When a newer store release has been out for about half a day and your device has not installed it, the thread list shows **Update available**. Dismissing it hides that release; **Settings → About** keeps the link.
+- This fork does not publish mobile app builds and its mobile configuration disables over-the-air updates. If you install an upstream App Store or Google Play build, update it through that store and remember that it retains upstream telemetry.
+- Updating providers and connected environments from mobile still works.
 
 ## Troubleshooting
 
@@ -63,7 +63,7 @@ Turn on **Automatically update provider CLIs** (**Automatic updates** on mobile)
 
 ### Update refused: old service launcher
 
-An app update replaces the server process, but an older background service launcher keeps running until the service restarts. Launchers from before `0.1.17-nightly.20261217.6373` (or launchers whose version cannot be verified) can damage the database if an update rolls back, so T3 Code refuses the remote update and leaves everything running unchanged.
+An app update replaces the server process, but an older background service launcher keeps running until the service restarts. Launchers from before the 0.1.17 rollback-safety release (or launchers whose version cannot be verified) can damage the database if an update rolls back, so T3 Code refuses the remote update and leaves everything running unchanged.
 
 #### If the error gives a `t3 service restart` command
 
@@ -116,5 +116,5 @@ Then follow these steps in order:
      ```powershell
      t3 update --yes --base-dir "$HOME\.t3"
      ```
-   Replace `~/.t3` / `$HOME\.t3` with your `<T3 home>` so an outside shell's `T3CODE_HOME` cannot redirect the update. Pass `--channel nightly` if this host tracks Nightly, or pass an exact release (`t3 update <version> --yes --base-dir <T3 home>`).
+   Replace `~/.t3` / `$HOME\.t3` with your `<T3 home>` so an outside shell's `T3CODE_HOME` cannot redirect the update. Pass an exact release if needed (`t3 update <version> --yes --base-dir <T3 home>`). This fork publishes stable releases only.
 6. **Check and repair the service**: With the updated `t3` CLI and the same `--base-dir`, check `t3 service status --base-dir <T3 home>`. If the service is stopped, disabled, or missing (including on Windows after disabling the Task Scheduler task), run `t3 service install --base-dir <T3 home>`. Once the service is running again, you can reconnect the T3 Code SSH environments from step 1.

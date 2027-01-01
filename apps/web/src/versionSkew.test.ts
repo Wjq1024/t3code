@@ -9,12 +9,17 @@ const MISMATCH_HINT =
 
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
+    const forkInstall =
+      "curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | T3CODE_VERSION='0.0.45' sh";
     expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' t3@0.0.45",
+      forkInstall,
     );
     expect(
       manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    ).toBe(forkInstall);
+    expect(manualServerUpdateCommand("0.0.45", { kind: "npx" })).toBe(forkInstall);
+    expect(manualServerUpdateCommand("0.0.45", { kind: "pnpm-dlx" })).toBe(forkInstall);
+    expect(manualServerUpdateCommand("0.0.45", { kind: "bunx" })).toBe(forkInstall);
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",

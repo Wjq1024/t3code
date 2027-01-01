@@ -1239,6 +1239,12 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
               />
             </div>
           </div>
+          <p className="pl-8 text-xs text-muted-foreground">
+            <T>
+              Upstream store builds include upstream telemetry. This fork publishes no mobile app
+              builds.
+            </T>
+          </p>
         </CollapsiblePanel>
       </Collapsible>
     </WelcomeSection>

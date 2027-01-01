@@ -89,6 +89,8 @@ export const de: Messages = {
       "Für Updates in der App installiere das .deb-Paket oder starte die AppImage-Datei direkt. Entpackte Kopien können sich nicht selbst aktualisieren.",
     mobile: "Mobil",
     iphoneIpad: "iPhone & iPad",
+    mobileStoreWarning:
+      "Dieser Fork veröffentlicht keine mobilen Builds. Die Apps im App Store und bei Google Play oben sind Upstream-Builds mit Upstream-Telemetrie.",
     terminal: "Terminal",
     tryOnce: "Oder einmal ohne Installation ausprobieren:",
     allBuilds: "Alle Builds findest du auf der {link}",

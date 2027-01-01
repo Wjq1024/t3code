@@ -934,7 +934,6 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const tunnelReleaseJobs: Array<unknown> = [];
   const sentEmails: Array<AccountEmails.AccountEmailMessage> = [];
   let emailFailNext: Error | null = null;
-  const sourceMaps = new Map<string, string>();
   const rateLimits = {
     allowHook: (_key: string) => true,
     allowEndpoint: (_key: string) => true,
@@ -999,37 +998,10 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const layerMobileTelemetry = MobileTelemetry.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(
-          MobileTelemetry.MobileTelemetrySettings,
-          MobileTelemetry.MobileTelemetrySettings.of({
-            axiomToken: Redacted.make("axiom-story-token"),
-            destinations: {
-              traces: { url: "https://axiom.example.test/v1/traces", dataset: "mobile-traces" },
-              logs: { url: "https://axiom.example.test/v1/logs", dataset: "mobile-logs" },
-              metrics: { url: "https://axiom.example.test/v1/metrics", dataset: "mobile-metrics" },
-            },
-          }),
-        ),
-        Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
-          allow: (key) => Effect.sync(() => rateLimits.allowMobileTelemetry(key)),
-        }),
-        MobileTelemetry.layerSourceMaps.pipe(
-          Layer.provide(
-            Layer.succeed(MobileTelemetry.SourceMapObjects, {
-              get: (key) =>
-                Effect.sync(() => {
-                  const text = sourceMaps.get(key);
-                  return text === undefined
-                    ? undefined
-                    : { size: Buffer.byteLength(text), text: Effect.succeed(text) };
-                }),
-            }),
-          ),
-        ),
-      ),
+      Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
+        allow: (key) => Effect.sync(() => rateLimits.allowMobileTelemetry(key)),
+      }),
     ),
-    Layer.provide(http.layer),
   );
 
   const layerRateLimiters = Layer.mergeAll(
@@ -1170,7 +1142,6 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
         emailFailNext = error;
       },
     },
-    sourceMaps,
     rateLimits,
     spans,
     boundaryCalls,

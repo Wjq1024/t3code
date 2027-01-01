@@ -29,7 +29,7 @@ export function MobileAppSettingsRow() {
   return (
     <SettingsRow
       {...searchableSetting("mobile-app")}
-      description={gt`Connect to your server from your phone or tablet.`}
+      description={gt`Connect from your phone. The App Store and Google Play apps are upstream telemetry-enabled builds; this fork publishes no mobile app builds.`}
       control={
         <div className="flex items-center gap-2">
           {stores.map(({ label, store, url, Icon }) => (
@@ -43,6 +43,12 @@ export function MobileAppSettingsRow() {
                   <PopoverTitle>{store}</PopoverTitle>
                   <p className="text-xs text-muted-foreground">
                     <T>Scan with your phone camera.</T>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Upstream store builds include upstream telemetry. This fork publishes no
+                      mobile app builds.
+                    </T>
                   </p>
                   <div className="rounded-lg bg-white p-1.5">
                     <QRCodeSvg

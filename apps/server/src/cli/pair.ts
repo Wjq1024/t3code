@@ -599,7 +599,7 @@ export const pairCommand = Command.make("pair", {
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+          pairCommand: `curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | T3CODE_VERSION=${target.descriptor.serverVersion} sh && t3 pair${baseDirArgs}`,
         });
       }
 

@@ -88,6 +88,8 @@ export const ja: Messages = {
       "アプリ内で更新するには、.deb をインストールするか、AppImage を直接実行してください。展開したコピーはアプリ内で更新できません。",
     mobile: "モバイル",
     iphoneIpad: "iPhone と iPad",
+    mobileStoreWarning:
+      "このフォークはモバイルビルドを公開していません。上記の App Store と Google Play のアプリは上流のテレメトリーを含む上流ビルドです。",
     terminal: "ターミナル",
     tryOnce: "インストールせずに試すなら：",
     allBuilds: "すべてのビルド：{link}",

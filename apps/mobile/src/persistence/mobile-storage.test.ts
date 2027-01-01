@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
+const { values, getItemAsync, setItemAsync, deleteItemAsync, uuidv4 } = vi.hoisted(() => {
   const values = new Map<string, string>();
   return {
     values,
@@ -14,11 +14,14 @@ const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
     setItemAsync: vi.fn(async (key: string, value: string) => {
       values.set(key, value);
     }),
+    deleteItemAsync: vi.fn(async (key: string) => {
+      values.delete(key);
+    }),
     uuidv4: vi.fn(),
   };
 });
 
-vi.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync }));
+vi.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync, deleteItemAsync }));
 vi.mock("expo-crypto", () => ({ randomUUID: uuidv4 }));
 
 import "../lib/uuid";
@@ -33,6 +36,7 @@ beforeEach(() => {
   values.clear();
   getItemAsync.mockClear();
   setItemAsync.mockClear();
+  deleteItemAsync.mockClear();
   uuidv4.mockReset();
   let generated = 0;
   uuidv4.mockImplementation(() => `generated-device-${++generated}`);
@@ -56,6 +60,15 @@ describe("mobile device identity", () => {
   );
 
   // regression: #18837 serialize initial device identity creation
+  it.effect("removes the legacy analytics device id during startup", () =>
+    Effect.gen(function* () {
+      values.set("t3code.analytics.device-id", "legacy-analytics-id");
+      yield* makeStorage;
+      expect(values.has("t3code.analytics.device-id")).toBe(false);
+      expect(deleteItemAsync).toHaveBeenCalledWith("t3code.analytics.device-id");
+    }),
+  );
+
   it.effect("reuses an existing device identity without generating or writing", () =>
     Effect.gen(function* () {
       values.set(deviceIdKey, "existing-device");

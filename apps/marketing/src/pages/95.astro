@@ -72,7 +72,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
         </header>
 
         <nav class="browser-menu" aria-label="Page navigation">
-          <a href="#nightly"><u>N</u>ightly</a>
           <a href="#features"><u>F</u>eatures</a>
           <a href="#agents"><u>A</u>gents</a>
           <a href="#order"><u>O</u>rder now</a>
@@ -94,14 +93,10 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
               <div class="platform-line"><span>AVAILABLE FOR</span><strong>Windows</strong><b>·</b><strong>macOS</strong><b>·</b><strong>Linux</strong></div>
             </div>
 
-            <div class="edition-packages" aria-label="Choose Stable or Nightly">
-              <a class="hero-package" href="/download" aria-label="Download T3 Code stable">
+            <div class="edition-packages" aria-label="Download T3 Code">
+              <a class="hero-package" href="/download" aria-label="Download T3 Code">
                 <RetroBox image="t3-code-lime" alt="T3 Code in a lime and teal software box." sizes="(max-width: 620px) 38vw, 170px" eager />
-                <span class="retro-button edition-download">Get Stable <span aria-hidden="true">↗</span></span>
-              </a>
-              <a class="hero-package nightly-package" id="nightly" href="/download?channel=nightly" aria-label="Download T3 Code Nightly preview builds">
-                <RetroBox image="t3-code-nightly-clouds" alt="T3 Code Nightly in a navy box with violet clouds." sizes="(max-width: 620px) 38vw, 170px" eager />
-                <span class="retro-button edition-download">Get Nightly <span aria-hidden="true">↗</span></span>
+                <span class="retro-button edition-download">Download <span aria-hidden="true">↗</span></span>
               </a>
             </div>
           </section>
@@ -165,7 +160,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
 
           <section class="order-section" id="order" aria-labelledby="order-title">
             <div class="order-pitch"><h2 id="order-title">For just <span>0 easy payments</span><br />of absolutely nothing.</h2><p>Get the app. Keep your subscriptions.</p><a class="retro-button primary-cta" href="/download"><RetroIcon name="disk" size={25} /><span>GET T3 CODE. IT'S FREE.</span><span aria-hidden="true">→</span></a><p class="offer-note">T3 Code is free. Your AI provider may charge for use.</p></div>
-            <div class="run-window raised"><div class="window-title"><span>Run</span><RetroIcon name="computer" size={18} /></div><div class="run-body"><p>Too cool for an installer?</p><label for="run-command">Type this in your terminal.</label><div class="command-row"><input id="run-command" class="sunken" value="npx t3" readonly spellcheck="false" aria-label="Terminal command" /><button type="button" class="retro-button" id="copy-command">Copy</button></div><p class="command-feedback" id="command-feedback" role="status">Node.js required. Modem optional.</p><div class="run-divider"></div><b>System requirements</b><ul><li>A modern computer</li><li>A supported coding agent</li><li>A dream, ideally a small one</li></ul><p class="requirements-note">Does not actually run on Windows 95.</p></div></div>
+            <div class="run-window raised"><div class="window-title"><span>Run</span><RetroIcon name="computer" size={18} /></div><div class="run-body"><p>Too cool for an installer?</p><label for="run-command">Type this in your terminal.</label><div class="command-row"><input id="run-command" class="sunken" value="curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | sh" readonly spellcheck="false" aria-label="Terminal command" /><button type="button" class="retro-button" id="copy-command">Copy</button></div><p class="command-feedback" id="command-feedback" role="status">Installs the fork CLI from GitHub Releases. Modem optional.</p><div class="run-divider"></div><b>System requirements</b><ul><li>A modern computer</li><li>A supported coding agent</li><li>A dream, ideally a small one</li></ul><p class="requirements-note">Does not actually run on Windows 95.</p></div></div>
           </section>
 
           <section class="faq-section" aria-labelledby="faq-title">

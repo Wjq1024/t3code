@@ -85,6 +85,8 @@ export const ko: Messages = {
       "앱에서 업데이트하려면 .deb 패키지를 설치하거나 AppImage를 직접 실행하세요. 압축을 푼 복사본은 자체 업데이트가 불가능합니다.",
     mobile: "모바일",
     iphoneIpad: "iPhone & iPad",
+    mobileStoreWarning:
+      "이 포크는 모바일 빌드를 게시하지 않습니다. 위의 App Store 및 Google Play 앱은 업스트림 텔레메트리를 포함하는 업스트림 빌드입니다.",
     terminal: "터미널",
     tryOnce: "설치 없이 한 번 실행해 보려면:",
     allBuilds: "모든 빌드: {link}",

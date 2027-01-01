@@ -87,6 +87,8 @@ export const sv: Messages = {
       "Installera .deb-paketet eller kör AppImage-filen direkt för att få uppdateringar i appen. Uppackade kopior kan inte uppdatera sig själva.",
     mobile: "Mobil",
     iphoneIpad: "iPhone & iPad",
+    mobileStoreWarning:
+      "Denna fork publicerar inga mobila byggen. App Store- och Google Play-apparna ovan är upstream-byggen som behåller upstream-telemetri.",
     terminal: "Terminal",
     tryOnce: "Eller testa en gång utan att installera:",
     allBuilds: "Alla byggen finns på {link}",

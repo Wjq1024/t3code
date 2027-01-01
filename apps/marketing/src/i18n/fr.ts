@@ -90,6 +90,8 @@ export const fr: Messages = {
       "Pour les mises à jour intégrées, installez le paquet .deb ou lancez directement l’AppImage. Les copies extraites ne peuvent pas se mettre à jour seules.",
     mobile: "Mobile",
     iphoneIpad: "iPhone et iPad",
+    mobileStoreWarning:
+      "Ce fork ne publie aucune version mobile. Les applications App Store et Google Play ci-dessus sont des versions upstream qui conservent la télémétrie upstream.",
     terminal: "Terminal",
     tryOnce: "Ou essayez-le sans rien installer :",
     allBuilds: "Toutes les versions sont sur la {link}",

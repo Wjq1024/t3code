@@ -84,6 +84,8 @@ export const ru: Messages = {
       "Для обновления из приложения установите пакет .deb или запускайте файл AppImage напрямую. Распакованные копии не могут обновляться самостоятельно.",
     mobile: "Мобильные приложения",
     iphoneIpad: "iPhone и iPad",
+    mobileStoreWarning:
+      "Этот форк не публикует мобильные сборки. Приложения из App Store и Google Play выше являются сборками upstream и сохраняют телеметрию upstream.",
     terminal: "Терминал",
     tryOnce: "Или попробуйте без установки:",
     allBuilds: "Все сборки на {link}",

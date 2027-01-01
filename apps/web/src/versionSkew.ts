@@ -101,21 +101,20 @@ export function supportsDesktopAppUpdate(
   return serverConfig?.environment.capabilities.desktopAppUpdate === true;
 }
 
+const FORK_INSTALL_SCRIPT =
+  "https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh";
+
 export function manualServerUpdateCommand(
   targetVersion: string,
   installation?: ServerInstallation,
 ): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  if (installation?.kind === "npm-global") {
-    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
-  }
   if (installation?.kind === "t3-launcher") {
     // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
-  const runner =
-    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
-  return `${runner} t3@${targetVersion}`;
+  // Upstream npm/npx/pnpm/bunx packages are telemetry-enabled, so direct users to the fork installer.
+  return `curl -fsSL ${FORK_INSTALL_SCRIPT} | T3CODE_VERSION=${quote(targetVersion)} sh`;
 }
 
 export function buildVersionMismatchDismissalKey(

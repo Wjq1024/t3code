@@ -22,6 +22,9 @@ const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 // Trulyopen fork: never point Observe at a relay or Expo ingest endpoint; `.invalid` never resolves
 // (RFC 6761), so even the native pre-config error handler cannot dispatch.
 const observeEndpointUrl = "https://observe.invalid";
+// Observe is excluded from native autolinking and never invoked; keep the non-resolving endpoint
+// constant documented for audits and to ensure no upstream feed is configured.
+void observeEndpointUrl;
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
@@ -508,9 +511,6 @@ const config: ExpoConfig = {
       tracesUrl: null,
       tracesDataset: null,
       tracesToken: null,
-    },
-    eas: {
-      observe: { endpointUrl: observeEndpointUrl },
     },
   },
   experiments: {

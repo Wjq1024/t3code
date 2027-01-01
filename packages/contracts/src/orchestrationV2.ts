@@ -2248,9 +2248,9 @@ const OrchestrationV2HandoffRequestFields = {
 } as const;
 
 /**
- * A report the user asked the agent to send to the T3 team, shown for approval. Send stores and
- * sends exactly `preview`, with `conversationTrace` as its trace if the user included the
- * conversation. Once answered, the card keeps only what was sent.
+ * A local feedback report the agent prepared, shown for approval. Saving stores exactly
+ * `preview`, with `conversationTrace` as its trace if the user included the conversation. Reports
+ * are never uploaded by the trulyopen fork.
  */
 const OrchestrationV2FeedbackRequestFields = {
   type: Schema.Literal("feedback_request"),

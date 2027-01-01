@@ -33,13 +33,13 @@ export default defineConfig({
   title: "T3 Code Docs",
   description:
     "How to install, use, and run T3 Code, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
-  github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
+  logo: { image: "/logo.svg", text: "Code", href: "https://github.com/Wjq1024/t3code" },
+  github: { owner: "Wjq1024", repo: "t3code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
     sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://t3.codes/download", label: "Download" }],
+    actions: [{ href: "https://github.com/Wjq1024/t3code/releases/latest", label: "Download" }],
     // The footer lists GitHub as a text link, like t3.codes.
     repo: false,
   },
@@ -47,20 +47,21 @@ export default defineConfig({
   footer: {
     copyright: `© ${new Date().getFullYear()} T3 Tools Inc · MIT licensed`,
     links: [
-      { label: "GitHub", href: "https://github.com/pingdotgg/t3code" },
+      { label: "GitHub", href: "https://github.com/Wjq1024/t3code" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
-      { label: "Download", href: "https://t3.codes/download" },
+      { label: "Download", href: "https://github.com/Wjq1024/t3code/releases/latest" },
       {
-        label: "iOS app",
-        href: "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824",
+        label: "Terms",
+        href: "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/terms-of-service.astro",
       },
       {
-        label: "Android app",
-        href: "https://play.google.com/store/apps/details?id=com.t3tools.t3code",
+        label: "Privacy",
+        href: "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/privacy-policy.astro",
       },
-      { label: "Terms", href: "https://t3.codes/terms-of-service" },
-      { label: "Privacy", href: "https://t3.codes/privacy-policy" },
-      { label: "Security", href: "https://t3.codes/security-policy" },
+      {
+        label: "Security",
+        href: "https://github.com/Wjq1024/t3code/blob/trulyopen/apps/marketing/src/pages/security-policy.astro",
+      },
     ],
   },
   ai: { openInChat: false },
