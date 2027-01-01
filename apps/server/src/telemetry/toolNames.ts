@@ -2,8 +2,8 @@ import { resolveT3McpToolId, T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpTool
 
 /**
  * Provider tools that reach T3 Code as a generic tool call. A tool with its own kind, such as a
- * shell command or a file edit, is counted by that kind. The list is closed, and ingest keeps
- * the same one.
+ * shell command or a file edit, is counted by that kind. The list is closed and retained only for
+ * the inert legacy event projection; the trulyopen fork has no analytics ingest.
  */
 const BUILT_IN_TOOL_NAMES = [
   "Read",

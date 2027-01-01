@@ -222,7 +222,7 @@ const layerWith = (
         yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
           Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
         );
-        // Full only: `record` drops `perf.signal` at Minimal.
+        // Legacy Full-tier projection only; the inert trulyopen analytics service drops even this.
         if (Option.isSome(analytics)) {
           yield* analytics.value.record("perf.signal", {
             kind: "event_loop_stall",

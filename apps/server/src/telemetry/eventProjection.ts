@@ -1,6 +1,6 @@
-// What each analytics event may carry at each tier. Every other property is dropped here, on the
-// device, before the event is queued. Ingest (`/v2/events`) keeps the same lists and drops what it
-// does not know, so a new event or property needs an entry in both before it is stored.
+// Inert compatibility schema for the removed analytics event projection. The trulyopen fork has
+// no event queue and no ingest endpoint; these field lists are retained only for callers and
+// tests that still project legacy event shapes, and every other property is dropped.
 
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { DESKTOP_RENDERER_GONE_REASONS } from "@t3tools/contracts/resourceTelemetry";
@@ -8,7 +8,7 @@ import { CLIENT_LABS_SETTING_KEYS } from "@t3tools/contracts/settings";
 
 import { TOOL_NAME_KEYS } from "./toolNames.ts";
 
-/** The turn items that are tool calls, and the Full field that counts each kind per turn. */
+/** The turn items that are tool calls, and the legacy Full-tier field that counts each kind per turn. */
 export const TOOL_COUNT_FIELDS = {
   command_execution: "commandExecutionCount",
   file_change: "fileChangeCount",
@@ -25,11 +25,11 @@ type Check = (value: unknown) => unknown;
 type Fields = Readonly<Record<string, Check>>;
 
 interface EventSpec {
-  /** Kept at Minimal and Full. */
+  /** Kept in the legacy Minimal and Full projections. */
   readonly fields: Fields;
-  /** Kept at Full only. */
+  /** Kept only in the legacy Full projection. */
   readonly full?: Fields;
-  /** Not sent at Minimal. */
+  /** Omitted from the legacy Minimal projection. */
   readonly fullOnly?: true;
   /** Sent alone, without the install ID or host context. */
   readonly omitInstallId?: true;
@@ -362,8 +362,9 @@ export interface ProjectedEvent {
 }
 
 /**
- * The properties `event` may send at `tier`, or undefined when the event has no field list or is
- * not sent at that tier. Projecting a Full event again at `minimal` gives its Minimal form.
+ * The properties the inert legacy projection retains for `event` at `tier`, or undefined when the
+ * event has no field list or is omitted at that tier. Projecting a Full event again at `minimal`
+ * gives its Minimal form. The trulyopen fork never sends these events over the network.
  */
 export function projectEvent(
   tier: "minimal" | "full",

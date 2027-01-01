@@ -868,7 +868,7 @@ export const ServerObservability = Schema.Struct({
   ),
   /** Relay tracing policy for browsers opened from this server. */
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
-  /** This host's telemetry tier and any lock. Absent on servers from before the three tiers. */
+  /** Legacy telemetry status and lock retained for wire compatibility; the trulyopen server always reports the off tier and has no tier system. */
   telemetry: Schema.optionalKey(ServerTelemetryStatus),
 });
 export type ServerObservability = typeof ServerObservability.Type;

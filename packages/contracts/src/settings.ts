@@ -698,7 +698,7 @@ export const ClientSettingsSchema = Schema.Struct({
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
-/** Labs toggles saved on the client. Full telemetry reports the names of those that are on. */
+/** Labs toggles saved on the client. Retained for the inert legacy Full-tier projection, which reported which toggles are on. */
 export const CLIENT_LABS_SETTING_KEYS = [
   "boringSidebarEnabled",
   "boringSidebarMultilineRows",

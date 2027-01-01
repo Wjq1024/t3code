@@ -311,7 +311,7 @@ export function agentToolProperties(input: {
     tool: input.tool,
     callerProvider: caller.provider,
     callerModel: caller.model,
-    // Raw model names are Full only: `eventProjection.ts` drops them at Minimal.
+    // In the inert legacy projection raw model names were Full only: `eventProjection.ts` drops them at Minimal.
     callerRawModel:
       input.caller === undefined ? undefined : scrubModelId(input.caller.modelSelection.model),
     callerOrigin:

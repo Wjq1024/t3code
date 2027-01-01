@@ -139,13 +139,14 @@ export const scrubFeedback = (
 const LOCAL_MODEL_PATH = /^(?:file:\/\/|~[\\/]|\.\.?[\\/]|\/|[A-Za-z]:[\\/]|\\\\)/u;
 const MODEL_FILE = /[\\/][^\\/]+\.(?:gguf|ggml|safetensors|onnx|pt|pth|ckpt|bin)$/iu;
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//iu;
-// The shape ingest keeps for a raw model: one identifier, so no sentence fits.
+// The shape the legacy projection keeps for a raw model: one identifier, so no sentence fits.
 const MODEL_ID = /^[A-Za-z0-9_$][A-Za-z0-9_.:/+@-]{0,127}$/u;
 
 /**
- * A custom model name for Full telemetry, or undefined when it cannot be sent. Routed IDs such as
- * `openrouter/qwen/qwen3-coder` pass. A local path keeps only its file name. URLs and names
- * with spaces, unusual characters or a secret-shaped part are dropped whole.
+ * A custom model name for the inert legacy Full-tier projection, or undefined when it cannot be
+ * retained. Routed IDs such as `openrouter/qwen/qwen3-coder` pass. A local path keeps only its
+ * file name. URLs and names with spaces, unusual characters or a secret-shaped part are dropped
+ * whole.
  */
 export function scrubModelId(model: string): string | undefined {
   let id = model.trim();
@@ -161,7 +162,7 @@ export function scrubModelId(model: string): string | undefined {
 // A stack location: V8 writes `at fn (location)` or `at location`, and Safari and Firefox write
 // `fn@location`.
 const STACK_LOCATION = /^(?:at (?:.*\()?|[^\s@]*@)(\S+?):(\d{1,7})(?::\d+)?\)?$/u;
-// The shapes ingest keeps: a workspace source file or a bundle chunk.
+// The shapes the legacy projection keeps: a workspace source file or a bundle chunk.
 const APP_FILE =
   /(?:^|\/)((?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})$/u;
 

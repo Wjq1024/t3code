@@ -33,11 +33,17 @@ release pipeline.
   may end in either a clean final round on the final candidate commit or, when the configured
   maximum round count is reached with real findings after complete repair, verification, commit,
   and state recording, an explicit exhausted terminal (`audit_status=exhausted`, `exhausted=true`,
-  `passed=false`, `release_eligible=true`, `clean_round=null`, `clean_sha=null`). In both cases the
-  audited SHA must equal the source SHA that is verified, built, and published. Any commit or
-  source change after the last audited SHA invalidates the run. Report, verification,
-  infrastructure, and incomplete-state failures remain fail-closed and are never converted to
-  exhausted.
+  `passed=false`, `release_eligible=true`, `clean_round=null`, `clean_sha=null`).
+  - In the clean terminal, the audited SHA equals the final source SHA that is verified, built,
+    and published.
+  - In the exhausted terminal, the final source is the last verified repair commit produced after
+    the last audit. The last round records the previous audited SHA in `last.audited_sha`, and
+    the final gate maps the `audit_sha` output to the final head SHA. Only commits or source
+    changes after the recorded final state invalidate the run.
+
+  Report, verification, infrastructure, and incomplete-state failures remain fail-closed and are
+  never converted to exhausted.
+
 - **Protected paths and audit loop:** Candidate edits must stay within the allowlist in
   `DE-TELEMETRY.md`. The workflow rejects protected-path or history changes, reruns the full
   `verify-repo.sh` suite (static, audit, type/lint, i18n, knip, format, and focused tests) on the
@@ -131,8 +137,10 @@ build time.
    candidate). To continue a failed or interrupted run from retained artifacts, supply
    `resume_run_id` with a completed run ID for this repository instead of starting over.
 2. Confirm at least 5 audit rounds complete and that the audit gate is satisfied either by a clean
-   final round or by the explicit exhausted terminal state at the configured maximum; in both cases
-   the audited SHA must match the verified source SHA, and the clean verification and push jobs must
+   final round or by the explicit exhausted terminal state at the configured maximum. In the clean
+   terminal the audited SHA equals the verified source SHA; in the exhausted terminal the verified
+   source is the last verified repair commit recorded after the last audit, and the gate's
+   `audit_sha` output maps to that final head SHA. Confirm the clean verification and push jobs
    succeed.
 3. Confirm the fork's `vX.Y.Z` GitHub release is published with desktop installers, CLI archives,
    and `SHA256SUMS`, and with no updater metadata assets.

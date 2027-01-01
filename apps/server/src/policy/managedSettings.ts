@@ -23,9 +23,9 @@ const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
 /**
- * Per-project stores; admins lock the top-level key and the lock reaches every project. The
- * telemetry level is each user's choice: a policy can turn telemetry off with `telemetry: false`
- * and can never raise it.
+ * Per-project stores; admins lock the top-level key and the lock reaches every project. In the
+ * trulyopen fork the legacy telemetry tier fields remain only as inert compatibility settings:
+ * product telemetry is permanently off and a policy cannot enable it.
  */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
