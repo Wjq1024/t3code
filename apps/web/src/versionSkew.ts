@@ -111,7 +111,7 @@ export function manualServerUpdateCommand(
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   if (installation?.kind === "t3-launcher") {
     // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
-    return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
+    return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${quote(targetVersion)}`;
   }
   // Upstream npm/npx/pnpm/bunx packages are telemetry-enabled, so direct users to the fork installer.
   return `curl -fsSL ${FORK_INSTALL_SCRIPT} | T3CODE_VERSION=${quote(targetVersion)} sh`;

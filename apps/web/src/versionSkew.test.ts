@@ -26,14 +26,28 @@ describe("versionSkew", () => {
         launcher: "t3",
         baseDir: "/home/u/.t3",
       }),
-    ).toBe("'t3' update --base-dir '/home/u/.t3' 0.0.45");
+    ).toBe("'t3' update --base-dir '/home/u/.t3' '0.0.45'");
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",
         launcher: "/opt/maria's bin/t3",
         baseDir: "/data/t3 home",
       }),
-    ).toBe("'/opt/maria'\\''s bin/t3' update --base-dir '/data/t3 home' 0.0.45");
+    ).toBe("'/opt/maria'\\''s bin/t3' update --base-dir '/data/t3 home' '0.0.45'");
+    expect(
+      manualServerUpdateCommand("0.0.45; touch /tmp/pwn", {
+        kind: "t3-launcher",
+        launcher: "t3",
+        baseDir: "/home/u/.t3",
+      }),
+    ).toBe("'t3' update --base-dir '/home/u/.t3' '0.0.45; touch /tmp/pwn'");
+    expect(
+      manualServerUpdateCommand("0.0.45'; echo pwn", {
+        kind: "t3-launcher",
+        launcher: "t3",
+        baseDir: "/home/u/.t3",
+      }),
+    ).toBe("'t3' update --base-dir '/home/u/.t3' '0.0.45'\\''; echo pwn'");
   });
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";

@@ -31,7 +31,7 @@ export const config: VercelConfig = {
   redirects: [
     {
       source: "/app",
-      destination: "https://app.t3.codes",
+      destination: "/docs/remote-access",
       permanent: true,
     },
     // This fork publishes no mobile app artifacts. Send /mobile to the download page and its

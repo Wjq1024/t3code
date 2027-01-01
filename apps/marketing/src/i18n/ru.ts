@@ -8,7 +8,9 @@ export const ru: Messages = {
       "T3 Code: лучший способ управлять агентами. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Главная страница T3 Code",
     docs: "Документация",
-    webApp: "Веб-версия",
+    webApp: "Веб upstream (телеметрия)",
+    webAppWarning:
+      "app.t3.codes это отдельный размещённый upstream веб-клиент, сохраняющий телеметрию upstream. Используйте локальное веб-приложение.",
     download: "Скачать",
     starsLabel: "Поставить звезду T3 Code на GitHub, звёзд: {stars}",
     githubStars: "{stars} звёзд на GitHub",

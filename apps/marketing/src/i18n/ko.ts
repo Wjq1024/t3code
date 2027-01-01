@@ -8,7 +8,9 @@ export const ko: Messages = {
       "T3 Code: 에이전트를 관리하는 가장 좋은 방법. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code 홈",
     docs: "문서",
-    webApp: "웹 앱",
+    webApp: "업스트림 웹 (텔레메트리)",
+    webAppWarning:
+      "app.t3.codes는 업스트림 텔레메트리를 유지하는 별도의 업스트림 호스팅 웹 클라이언트입니다. 대신 로컬 웹 앱을 사용하세요.",
     download: "다운로드",
     starsLabel: "GitHub에서 T3 Code에 스타 주기, 현재 스타 {stars}",
     githubStars: "GitHub 스타 {stars}",

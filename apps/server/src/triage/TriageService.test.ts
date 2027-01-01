@@ -18,6 +18,7 @@ import * as TriageService from "./TriageService.ts";
 import { pickSourceRef } from "./TriageService.ts";
 
 const MAIN = "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe\trefs/heads/main";
+const TRULYOPEN = "3333333aaaaaaabbbbbbccccccdddddddeeeeeee\trefs/heads/trulyopen";
 
 it("clones the server's release tag, peeling annotated tags to their commit", () => {
   assert.deepEqual(pickSourceRef(`${MAIN}\n7027b1f\trefs/tags/v0.1.1\n`, "0.1.1"), {
@@ -28,6 +29,21 @@ it("clones the server's release tag, peeling annotated tags to their commit", ()
     pickSourceRef(`${MAIN}\n1111111\trefs/tags/v0.1.1\n2222222\trefs/tags/v0.1.1^{}\n`, "0.1.1"),
     { ref: "v0.1.1", commit: "2222222" },
   );
+});
+
+it("uses trulyopen when both fork refs exist and main only when trulyopen is absent", () => {
+  assert.deepEqual(pickSourceRef(`${MAIN}\n${TRULYOPEN}\n`, "0.1.1"), {
+    ref: "trulyopen",
+    commit: "3333333aaaaaaabbbbbbccccccdddddddeeeeeee",
+  });
+  assert.deepEqual(pickSourceRef(`${TRULYOPEN}\n`, "0.1.1"), {
+    ref: "trulyopen",
+    commit: "3333333aaaaaaabbbbbbccccccdddddddeeeeeee",
+  });
+  assert.deepEqual(pickSourceRef(`${MAIN}\n`, "0.1.1"), {
+    ref: "main",
+    commit: "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe",
+  });
 });
 
 const TestLayer = GitVcsDriver.layer.pipe(
@@ -55,6 +71,7 @@ const makeTriage = (
   Effect.gen(function* () {
     const git = yield* GitVcsDriver.GitVcsDriver;
     const commands: string[] = [];
+    const inputs: Array<ReadonlyArray<string>> = [];
     const triage = yield* Layer.build(TriageService.layer).pipe(
       Effect.map(Context.get(TriageService.TriageService)),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -62,6 +79,7 @@ const makeTriage = (
         execute: (input) => {
           const command = input.args[0] ?? "";
           commands.push(command);
+          inputs.push(input.args);
           return answer(command, input).pipe(
             Effect.map((stdout) => ({
               exitCode: ChildProcessSpawner.ExitCode(0),
@@ -74,7 +92,7 @@ const makeTriage = (
         },
       }),
     );
-    return { triage, commands };
+    return { triage, commands, inputs };
   });
 
 const readContext = Effect.gen(function* () {
@@ -98,6 +116,44 @@ it.effect("reuses a finished clone without fetching", () =>
 
     assert.deepEqual(commands, ["ls-remote", "rev-parse"]);
     assert.include(yield* readContext, "The server cloned the source for its own version");
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("requests trulyopen in ls-remote and selects it when the release tag is missing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const trulyopenCommit = "3333333aaaaaaabbbbbbccccccdddddddeeeeeee";
+    const mainCommit = "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe";
+    yield* fs.makeDirectory(`${config.baseDir}/source/${trulyopenCommit}/.git`, {
+      recursive: true,
+    });
+    const { triage, inputs } = yield* makeTriage((command) =>
+      Effect.succeed(
+        command === "ls-remote"
+          ? `${mainCommit}\trefs/heads/main\n${trulyopenCommit}\trefs/heads/trulyopen\n`
+          : command === "rev-parse"
+            ? `${trulyopenCommit}\n`
+            : "",
+      ),
+    );
+
+    yield* triage.prepare({ client: {} });
+
+    assert.deepEqual(
+      inputs.find((args) => args[0] === "ls-remote"),
+      [
+        "ls-remote",
+        "https://github.com/Wjq1024/t3code",
+        `refs/tags/v${packageJson.version}`,
+        `refs/tags/v${packageJson.version}^{}`,
+        "refs/heads/trulyopen",
+        "refs/heads/main",
+      ],
+    );
+    const context = yield* readContext;
+    assert.include(context, "trulyopen, since its version");
+    assert.include(context, trulyopenCommit);
   }).pipe(Effect.provide(TestLayer)),
 );
 

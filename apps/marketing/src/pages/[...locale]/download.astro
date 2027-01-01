@@ -11,7 +11,8 @@ import { localeStaticPaths, localizedHref, templateParts } from "../../i18n/loca
 export const getStaticPaths = localeStaticPaths;
 
 const { locale } = Astro.props;
-const t = messagesFor(locale).download;
+const messages = messagesFor(locale);
+const t = messages.download;
 
 const imageProps = {
   alt: "",
@@ -164,6 +165,8 @@ const imageProps = {
         <code class="cli-line cli-line--stable">See the fork Releases for the latest verified CLI archive</code>
       </section>
     </div>
+
+    <p class="webapp-warning" data-rise style="--d:480ms">{messages.layout.webAppWarning}</p>
 
     <p class="releases-link" data-rise style="--d:480ms">
       {templateParts(t.allBuilds).map((part) =>
@@ -511,8 +514,16 @@ const imageProps = {
   }
 
 
-  .releases-link {
+  .webapp-warning {
     margin-top: 3rem;
+    max-width: 42rem;
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--fg-muted);
+  }
+
+  .releases-link {
+    margin-top: 1rem;
     font-size: 0.825rem;
     color: var(--fg-dim);
   }

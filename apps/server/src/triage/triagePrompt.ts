@@ -68,9 +68,10 @@ different code depending on it:
 
 - How is T3 Code running on this machine: \`t3 serve\` in a terminal, the
   background service, or the desktop app?
-- Which surface is the user connecting from: the website (app.t3.codes), the
-  desktop app against a local server, the desktop app against a remote server,
-  or an upstream mobile app?
+- Which surface is the user connecting from: the upstream hosted website
+  (app.t3.codes, which retains upstream telemetry), the local or self-hosted web
+  app, the desktop app against a local server, the desktop app against a remote
+  server, or an upstream mobile app?
 
 Then work from evidence, not assumption. In rough order of value:
 

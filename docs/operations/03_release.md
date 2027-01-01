@@ -63,7 +63,9 @@ release pipeline.
   `apps/server/src/policy/policyTemplates.test.ts`.
 - **Marketing and docs:** Marketing/docs metadata must keep pointing at fork-owned resources
   (`Wjq1024/t3code`, fork Releases, and fork legal pages), not upstream `t3.codes` installers.
-  Hosted `app.t3.codes` remains only as the T3 Connect hosted web client referenced by user docs.
+  Hosted `app.t3.codes` is a separate upstream hosted web client that retains upstream
+  telemetry and is not a fork build; user docs warn about it and direct users to the local or
+  self-hosted web app instead.
 
 ## Update behavior
 
@@ -99,7 +101,8 @@ reference for upstream workflows that may still exist in the repository:
 
 - **Nightly/preview channels:** Upstream `.github/workflows/release.yml` publishes nightly and
   preview releases, npm `t3` launcher dist-tags, hosted web aliases, and marketing deployments.
-  This fork runs none of those jobs.
+  This fork runs none of those jobs. The upstream hosted web app at `app.t3.codes` retains
+  upstream telemetry and is not a fork build.
 - **Mobile releases:** Upstream iOS TestFlight/App Store builds, Android APK mirroring, and EAS OTA
   updates are not published by this fork. Upstream mobile store apps retain upstream telemetry.
 - **AUR publishing:** `.github/workflows/publish-aur.yml` is gated to `pingdotgg/t3code`. Fork AUR

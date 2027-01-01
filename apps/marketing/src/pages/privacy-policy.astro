@@ -18,7 +18,7 @@ const sections = [
 
 <LegalPage
   title="Privacy Policy | T3 Code"
-  description="How T3 Tools, Inc. handles information when you use T3 Code, the hosted web app, and T3 Connect."
+  description="How T3 Tools, Inc. handles information when you use the trulyopen T3 Code fork, T3 Connect, and the separate upstream hosted web app."
   heading="T3 Code Privacy Policy"
   lede="This Privacy Policy describes how T3 Tools, Inc. collects, uses, and shares personal information when you use the T3 Code desktop, web, and command-line applications, visit the trulyopen fork's marketing site, or use the optional T3 Connect service."
   effectiveDate="2026-12-22"
@@ -30,12 +30,14 @@ const sections = [
           <h2>Introduction</h2>
           <p>
             This Privacy Policy (the “Policy”) describes how T3 Tools, Inc. (the “Company,” “T3
-            Tools,” “we,” or “us”) collects, uses, and shares personal information when you use the T3
-            Code desktop, web, and command-line applications, the hosted T3 Code web application
-            located at{" "}<a href="https://app.t3.codes">https://app.t3.codes</a>, or the optional
-            T3 Connect service (together, the “Services”), or visit the trulyopen fork's marketing
-            website (the “Site”). This Policy applies to
-            personal information we collect through the Site and the Services, as well as personal
+            Tools,” “we,” or “us”) collects, uses, and shares personal information when you use the
+            trulyopen fork's T3 Code desktop, web, and command-line applications, the hosted T3 Code
+            web application located at{" "}<a href="https://app.t3.codes">https://app.t3.codes</a>,
+            or the optional T3 Connect service (together, the “Services”), or visit the trulyopen
+            fork's marketing website (the “Site”). The hosted web application at app.t3.codes is a
+            separate upstream deployment that is not a fork build and retains upstream telemetry;
+            this fork's local and self-hosted web apps do not. This Policy applies to personal
+            information we collect through the Site and the Services, as well as personal
             information you provide to us directly.
           </p>
           <p>
@@ -85,8 +87,9 @@ const sections = [
               <strong>Product analytics.</strong> This trulyopen fork does not collect product
               analytics, automatic error reports, relay tracing data, or mobile telemetry, and it
               does not create or persist an anonymous install ID. The server's telemetry service is
-              permanently off, and the web and desktop clients do not send those events; upstream
-              mobile apps are separate builds described below.
+              permanently off, and the fork's web and desktop clients do not send those events; the
+              separate upstream hosted web app and upstream mobile apps retain upstream telemetry
+              and are described below.
               Local logs, resource diagnostics, and any user-configured OpenTelemetry export stay on
               your machine or go only to the receiver you configure.
             </li>
@@ -107,6 +110,12 @@ const sections = [
               <strong>T3 Chat account linking.</strong> If you link a T3 Chat account to your T3
               account, we send your T3 account user ID and its primary email address to T3 Chat to
               verify the link and apply your T3 Chat plan to T3 Connect.
+            </li>
+            <li>
+              <strong>Hosted web app.</strong> The hosted web application at{" "}
+              <a href="https://app.t3.codes">https://app.t3.codes</a> is a separate upstream
+              deployment, not a fork build. It retains upstream telemetry and is governed by the
+              upstream policy; this fork does not receive data from it.
             </li>
             <li>
               <strong>Mobile builds.</strong> This fork does not publish mobile app builds.
@@ -375,8 +384,9 @@ const sections = [
           <p>
             If you used an earlier upstream build on this machine, legacy local telemetry identifiers
             may remain in local browser or app storage until you clear them; this fork does not read
-            or send them. Upstream mobile apps from the App Store or Google Play are upstream builds
-            that retain upstream telemetry; this fork publishes no mobile app builds.
+            or send them. The hosted web application at app.t3.codes and upstream mobile apps from
+            the App Store or Google Play are separate upstream deployments that retain upstream
+            telemetry; this fork publishes no mobile app builds.
           </p>
           <p>
             Agent feedback defaults to <strong>When I ask</strong>. You can turn it off or choose

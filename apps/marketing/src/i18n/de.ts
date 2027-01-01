@@ -8,7 +8,9 @@ export const de: Messages = {
       "T3 Code: Die beste Art, deine Agenten zu steuern. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Startseite von T3 Code",
     docs: "Doku",
-    webApp: "Web-App",
+    webApp: "Upstream-Web (Telemetrie)",
+    webAppWarning:
+      "app.t3.codes ist ein separater Upstream-Webclient mit Upstream-Telemetrie. Nutze stattdessen deine lokale Web-App.",
     download: "Download",
     starsLabel: "T3 Code auf GitHub einen Stern geben, {stars} Sterne",
     githubStars: "{stars} GitHub-Sterne",

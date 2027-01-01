@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Wjq1024/t3code/releases/latest"><strong>Download</strong></a> ·
-  <a href="https://app.t3.codes">Web</a> ·
+  <a href="./docs/user/remote-access.md">Web</a> ·
   <a href="./docs/README.md">Docs</a> ·
   <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
 </p>
@@ -43,7 +43,7 @@ Download the latest trulyopen build from [Releases](https://github.com/Wjq1024/t
 
 ### Command line
 
-This installs the fork's `t3` command from the trulyopen release archives. Run `t3` to start the server and open the web app.
+This installs the fork's `t3` command from the trulyopen release archives. Run `t3` to start the server and open the local web app. Do not use the upstream hosted app at `app.t3.codes`: it is a separate upstream deployment that retains upstream telemetry. The fork's web app runs locally or can be self-hosted.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | sh

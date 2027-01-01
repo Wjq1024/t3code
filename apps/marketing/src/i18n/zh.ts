@@ -8,7 +8,9 @@ export const zh: Messages = {
       "T3 Code：管理智能体的最佳方式。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code 首页",
     docs: "文档",
-    webApp: "网页版",
+    webApp: "上游网页版（遥测）",
+    webAppWarning:
+      "app.t3.codes 是独立的上游托管网页客户端，仍会保留上游遥测。请改用本地网页应用。",
     download: "下载",
     starsLabel: "在 GitHub 上为 T3 Code 加星标，已有 {stars} 个星标",
     githubStars: "{stars} GitHub 星标",

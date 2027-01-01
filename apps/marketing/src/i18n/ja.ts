@@ -8,7 +8,9 @@ export const ja: Messages = {
       "T3 Code：エージェントの管理なら、これが一番。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code ホーム",
     docs: "ドキュメント",
-    webApp: "Webアプリ",
+    webApp: "上流Web（テレメトリー）",
+    webAppWarning:
+      "app.t3.codes は上流のホスト型 Web クライアントで、上流のテレメトリーを保持します。代わりにローカルの Web アプリを使用してください。",
     download: "ダウンロード",
     starsLabel: "GitHub で T3 Code にスターを付ける（{stars} スター）",
     githubStars: "GitHub スター {stars}",

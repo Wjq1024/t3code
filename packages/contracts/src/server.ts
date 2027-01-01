@@ -1767,7 +1767,10 @@ export const ServerNpmReleaseInput = Schema.Struct({
 export type ServerNpmReleaseInput = typeof ServerNpmReleaseInput.Type;
 
 export const ServerNpmRelease = Schema.Struct({
-  version: Schema.String,
+  version: Schema.String.check(
+    Schema.isMaxLength(64),
+    Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/),
+  ),
   databaseMigration: Schema.optionalKey(Schema.Int),
 });
 export type ServerNpmRelease = typeof ServerNpmRelease.Type;

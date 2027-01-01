@@ -52,7 +52,7 @@ import {
 } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
-import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
+import { posixShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
@@ -597,16 +597,15 @@ export const pairCommand = Command.make("pair", {
       // before any local layer opens (and migrates) that database.
       const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
       if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
-        const platform = yield* HostProcess.Platform;
         const baseDirArgs =
           explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
-            ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
+            ? ` --base-dir ${posixShellWord(explicitBaseDir)}`
             : "";
         const serverVersion = target.descriptor.serverVersion;
         return yield* new IncompatibleServerProtocolError({
           serverVersion,
           serverProtocolVersion,
-          pairCommand: `curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | T3CODE_VERSION=${hostShellWord(platform, serverVersion)} sh && t3 pair${baseDirArgs}`,
+          pairCommand: `curl -fsSL https://raw.githubusercontent.com/Wjq1024/t3code/trulyopen/scripts/install.sh | T3CODE_VERSION=${posixShellWord(serverVersion)} sh && t3 pair${baseDirArgs}`,
         });
       }
 

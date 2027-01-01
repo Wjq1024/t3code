@@ -158,7 +158,8 @@ export const resolveServerInstallation = Effect.gen(function* () {
 export const resolveCliCommand = (subcommand: string) =>
   Effect.map(resolveEntryPath, () => `t3 ${subcommand}`);
 
-const shellWord = (value: string) =>
+/** POSIX sh single-quoted word. Use for commands that always run under a POSIX shell. */
+export const posixShellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /** PowerShell also treats typographic quotes as delimiters; escape them and suppress expansion. */
@@ -169,7 +170,7 @@ const powershellWord = (value: string) =>
     .replace(/["\u201C\u201D\u201E]/g, "$&$&")}"`;
 
 export const hostShellWord = (platform: NodeJS.Platform, value: string) =>
-  platform === "win32" ? powershellWord(value) : shellWord(value);
+  platform === "win32" ? powershellWord(value) : posixShellWord(value);
 
 /** Script installs have no single launcher; desktop shims and standalone binaries do. */
 const resolveInstallLauncher = Effect.gen(function* () {

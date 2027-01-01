@@ -2,6 +2,8 @@
 
 This trulyopen build removes T3 Code's product telemetry. It sends no product analytics, automatic error reports, relay connection traces or mobile crash reports, and it does not create or persist an anonymous install ID. If you used an earlier upstream build, legacy local analytics identifiers may remain in local browser or app storage until you clear them; this fork does not read or send them. **Settings → General → Privacy & telemetry** is gone, and the server's telemetry service is permanently off.
 
+The upstream hosted web app at `app.t3.codes` is a separate upstream deployment that retains upstream telemetry and is not a fork build. Use the fork's local web app or self-host the web build instead.
+
 T3's own agent feedback records and the feedback report card stay on your machine and are never uploaded by this fork. The Codex provider's `/feedback` slash command is a separate provider feature: when you explicitly invoke it, Codex sends that thread and its logs to OpenAI. Agent activity publishing for mobile notifications is a separate feature you control under **Settings → Sharing & access → Publish agent activity**.
 
 ## Local diagnostics

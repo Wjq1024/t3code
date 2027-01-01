@@ -46,8 +46,8 @@ Help us find things we can close.
 A +1 on an existing PR is ALWAYS better than another PR. Search the open PRs before you start. If one
 covers your bug, react to it, test it, and comment with what you saw.
 
-Report bugs in issues. Put feature requests in
-[Ideas discussions](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
+Report bugs in issues. Put feature requests in the fork's
+[Ideas tracker](https://github.com/Wjq1024/t3code/issues).
 
 ## Rules for a PR
 

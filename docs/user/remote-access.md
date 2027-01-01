@@ -1,6 +1,8 @@
 # Remote access
 
-Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Drive T3 Code from your phone, the local or self-hosted web app, or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+
+The upstream hosted web app at `app.t3.codes` is a separate upstream deployment that retains upstream telemetry. Use the fork's local web app or self-host the web build for the telemetry-free experience.
 
 ## T3 Connect (recommended)
 
@@ -46,7 +48,7 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
-- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **Local web app or upstream hosted web app (`app.t3.codes`, which retains upstream telemetry)**: Requires an HTTPS endpoint for remote access (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways

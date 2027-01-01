@@ -52,7 +52,7 @@ const describeClient = (client: AuthClientPresentationMetadata) =>
     .filter((part) => part !== undefined)
     .join(" ");
 
-/** Picks the release tag for `version`, or `main` when the build has no tag. */
+/** Picks the release tag for `version`, or `trulyopen` (falling back to `main`) when the build has no tag. */
 export const pickSourceRef = (lsRemoteOutput: string, version: string) => {
   const commits = new Map(
     lsRemoteOutput
@@ -127,7 +127,8 @@ const make = Effect.gen(function* () {
   });
 
   // Release tags never move, so one lookup serves every later session. Builds
-  // with no tag track main, which does move, so they look it up each time.
+  // with no tag track trulyopen (or main when trulyopen is absent), which does
+  // move, so they look it up each time.
   let releaseSource: { readonly ref: string; readonly commit: string } | undefined;
   const resolveSource = Effect.fn("TriageService.resolveSource")(function* () {
     if (releaseSource !== undefined) return releaseSource;
@@ -135,7 +136,14 @@ const make = Effect.gen(function* () {
     const listed = yield* runGit(
       "resolveSourceRef",
       sourceDir,
-      ["ls-remote", T3CODE_REPOSITORY_URL, tag, `${tag}^{}`, "refs/heads/main"],
+      [
+        "ls-remote",
+        T3CODE_REPOSITORY_URL,
+        tag,
+        `${tag}^{}`,
+        "refs/heads/trulyopen",
+        "refs/heads/main",
+      ],
       // Triage still starts without source; a dead network should not stall it.
       5_000,
     );
@@ -210,7 +218,7 @@ const make = Effect.gen(function* () {
       return {
         _tag: "failed",
         serverVersion,
-        reason: "the repository listed neither the release tag nor main.",
+        reason: "the repository listed neither the release tag nor trulyopen nor main.",
       } satisfies TriageSourceClone;
     }
     return yield* selectSource(source).pipe(selecting.withPermits(1));

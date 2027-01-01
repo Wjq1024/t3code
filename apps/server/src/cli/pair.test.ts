@@ -516,6 +516,44 @@ describe("t3 pair", () => {
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("quotes an untrusted server version for POSIX sh even on win32", () =>
+    withDescriptorServer(
+      (origin) =>
+        Effect.gen(function* () {
+          const baseDir = NodeFS.mkdtempSync(
+            NodePath.join(NodeOS.tmpdir(), "t3-pair-win32-version-test-"),
+          );
+          yield* persistServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+            }),
+          });
+
+          const exit = yield* provideCliTestLayers(
+            runCli(["pair", "--base-dir", baseDir]).pipe(
+              Effect.provideService(HostProcess.Platform, "win32"),
+              Effect.exit,
+            ),
+          );
+
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit)) {
+            const message = String(Cause.squash(exit.cause));
+            assert.include(message, `T3CODE_VERSION='0.0.45'"'"'; touch /tmp/pwn'`);
+            assert.notInclude(message, `T3CODE_VERSION="0.0.45`);
+          }
+        }),
+      "127.0.0.1",
+      {
+        ...testDescriptor,
+        serverVersion: "0.0.45'; touch /tmp/pwn",
+        orchestrationProtocolVersion: 1,
+      },
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   // Without the capability `tailscale serve` blocks on an enablement URL, so
   // pairing must stop at status instead of spawning it.
   it.effect("explains a tailnet without HTTPS serve instead of running tailscale serve", () =>
