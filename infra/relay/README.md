@@ -114,7 +114,7 @@ allowed to use it: your AWS SSO session locally, and in CI the role named by eac
 environment's `ALCHEMY_STATE_ROLE_ARN` variable.
 
 The `prod` Alchemy stage owns the retained PlanetScale database and is the shared hosted relay for
-stable and nightly clients. Every other stage references that database and provisions an isolated
+stable clients. Every other stage references that database and provisions an isolated
 PlanetScale branch and runtime role for local development, so deploy `prod` before creating
 developer stages:
 
@@ -144,15 +144,17 @@ The relay is versioned separately from client releases. The upstream automated d
 `.github/workflows/deploy-relay.yml` is gated to `pingdotgg/t3code`, so it does not run in this
 fork. Fork operators deploy or self-host the relay manually with
 `vp run --filter t3code-relay deploy` (including `--stage prod` for a production stage); see the
-[Deployment](#deployment) steps above. The upstream CI workflow plans the `prod` stage on every push
-to `main`; when Alchemy detects changes (or `force` is set on `workflow_dispatch`), it deploys the
-persistent `staging` stage (using the un-gated `relay-staging` GitHub environment) and runs
-`test:live` against it before deploying `prod`. Stable and nightly release builds both resolve
-their static public config from the `production` GitHub environment. Labeling a same-repository PR
-`relay:preview` deploys a `pr-<number>` stage, verifies it with `test:live`, and the cleanup
-workflow tears it down; see [`relay-preview.yml`](../../.github/workflows/relay-preview.yml).
-Developers can deploy personal non-production stages locally with any stage name other than
-`prod`.
+[Deployment](#deployment) steps above. In the upstream repository only, the CI workflow plans the
+`prod` stage on every push to `main`; when Alchemy detects changes (or `force` is set on
+`workflow_dispatch`), it deploys the persistent `staging` stage (using the un-gated `relay-staging`
+GitHub environment) and runs `test:live` against it before deploying `prod`, and the upstream
+stable and nightly release builds resolve their static public config from the `production` GitHub
+environment. The fork's `.github/workflows/trulyopen-release.yml` instead resolves public config
+from the repository `.env.example` for stable-only desktop and CLI builds and has no hosted web
+build. Upstream labeling a same-repository PR `relay:preview` deploys a `pr-<number>` stage,
+verifies it with `test:live`, and the cleanup workflow tears it down; see
+[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can deploy personal
+non-production stages locally with any stage name other than `prod`.
 
 The repository must define these Actions variables shared by relay deployments:
 
@@ -197,9 +199,10 @@ The `production` GitHub environment must define these Actions secrets:
 
 The account-scoped repository credentials are consumed by Alchemy while provisioning relay stages; they
 are not bound into the relay Worker. The production deployment uses an Axiom personal access token,
-so `AXIOM_ORG_ID` must accompany `AXIOM_TOKEN`. The release workflow reads the production relay's
-derived public URL and Clerk publishable key from the same environment for downstream desktop, CLI,
-and hosted web builds.
+so `AXIOM_ORG_ID` must accompany `AXIOM_TOKEN`. The upstream release workflow reads the production
+relay's derived public URL and Clerk publishable key from the same environment for downstream
+desktop, CLI, and hosted web builds; the fork release flow instead reads its config from
+`.env.example` for stable-only desktop and CLI builds and has no hosted web build.
 
 See:
 
