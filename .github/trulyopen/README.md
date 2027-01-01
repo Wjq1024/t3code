@@ -1,7 +1,7 @@
 # TrulyOpen release automation
 
-This directory and `.github/workflows/trulyopen-release.yml` implement the fork's automatic
-release pipeline:
+This directory, `.github/workflows/trulyopen-release.yml` and the reusable
+`.github/workflows/trulyopen-audit-round.yml` implement the fork's automatic release pipeline:
 
 1. On manual `workflow_dispatch` (or a workflow dispatched by an external scheduler), the
    workflow asks GitHub for the latest stable release of `pingdotgg/t3code` (`vX.Y.Z`, excluding
@@ -19,34 +19,57 @@ release pipeline:
    protected-path allowlist after a null-safe, no-rename diff check.
 4. **At least 5 independent audit rounds** follow by default (`audit_rounds` defaults to `5`,
    accepted 5-10; the workflow also runs up to 5 extra rounds, capped at 15 total, until a clean
-   round). Each round starts on the current candidate with a clean tree and launches fresh
-   OpenCode sessions in parallel for four independent review dimensions—A telemetry/outbound
-   regression, B backdoors/supply chain, C Actions security/correctness, and D gates/docs
-   consistency—using the fixed prompt in `.github/trulyopen/AUDIT.md`. Findings need evidence and
-   are classified as real, fixed, or retained (with justification). Any real finding is repaired
-   within the protected allowlist, verified with the full `verify-repo.sh` + focused tests +
-   `vp run check:changed base --compact`, committed as a new candidate, and the next round starts
-   from that new SHA. Every round must pass verification; failed repair, invalid reports,
-   timeouts, or unexplained differences block the run. Round 5 findings automatically continue
-   into rounds 6+ until a complete round is clean on the final candidate. Sanitized reports
-   (candidate SHA, round, findings, repair summary, retained justifications; never API keys,
-   tokens, environment dumps, or raw logs) are uploaded as the `trulyopen-audit-report` artifact.
-   Each round also writes sanitized `round-N/diagnostics.json` with per-dimension A/B/C/D
-   start/end times, duration, exit code, timeout flag and short error category; this file is
-   generated before failing an audit step, so the always-uploaded artifact contains safe failure
-   diagnostics even when a subagent times out or crashes. Environment-variable assignment lines
-   in report analysis/evidence text are scrubbed to `[REDACTED_ENV]` before validation, while
+   round). The loop is split into independent GitHub Actions jobs: `prepare` packages the
+   initial candidate and `trulyopen-state-after-round-0` artifact, then `audit_round_1` through
+   `audit_round_15` each call the reusable `.github/workflows/trulyopen-audit-round.yml`
+   workflow, and `finalize_audit` gates the release. Each RoundJob runs on a fresh runner with
+   only `actions: read`, `contents: read` and the explicitly mapped
+   `TRULYOPEN_AGENT_API_KEY` secret. A RoundJob downloads the previous
+   `trulyopen-state-after-round-(N-1)` artifact (`loop-state.json`, `candidate.bundle`,
+   cumulative sanitized `audit-report/`, `metadata.json`), validates its shape, symlinks,
+   automation hashes, metadata and report history, checks out the candidate bundle, and
+   revalidates HEAD, ancestry, linear history, commit count 1-20, protected paths, lifecycle
+   scripts, hidden index flags and a clean tree before running anything. It starts with a clean
+   tree and launches fresh OpenCode sessions in parallel for four independent review
+   dimensions—A telemetry/outbound regression, B backdoors/supply chain, C Actions
+   security/correctness, and D gates/docs consistency—using the fixed prompt in
+   `.github/trulyopen/AUDIT.md`. Findings need evidence and are classified as real, fixed, or
+   retained (with justification). Any real finding is repaired within the protected allowlist,
+   verified with the full `verify-repo.sh` + focused tests + `vp run check:changed base
+   --compact`, and committed as a new candidate. Every RoundJob verifies the candidate,
+   clean-round or repaired, in a no-secret clean environment before recording state. A clean
+   round on the final candidate stops the chain (`continue=false`); findings automatically
+   continue to the next RoundJob until the target/max policy is met. Each RoundJob uploads a
+   unique cumulative state artifact `trulyopen-state-after-round-N` and a per-round sanitized
+   report artifact `trulyopen-audit-report-round-N`; sanitized reports contain candidate SHA,
+   round, findings, repair summary, retained justifications and status (never API keys, tokens,
+   environment dumps, or raw logs). Each round writes sanitized `round-N/diagnostics.json` with
+   per-dimension A/B/C/D start/end times, duration, exit code, timeout flag and short error
+   category before failing, and failed RoundJobs always upload a sanitized
+   `trulyopen-failure-diagnostics-round-N` artifact (status, diagnostics, sanitized error
+   summary and loop state; never raw logs or secrets). Environment-variable assignment lines in
+   report analysis/evidence text are scrubbed to `[REDACTED_ENV]` before validation, while
    actual tokens, API keys, private keys and Bearer credentials reject the report fail-closed.
-   Before upload, `audit-gate.mjs prune` removes every file outside the explicit report allowlist
-   (round reports, summaries, repair summary, diagnostics, index) and rejects/removes symlinks.
-5. The final audit gate requires at least 5 successful rounds, a clean last round, and
-   `audit_sha == SOURCE_SHA`; any commit after the last audit invalidates it. A separate
-   `verify_candidate` job then re-runs the full verification suite on a clean checkout in a fresh
-   runner (no secrets) and re-checks the audit/SHA gate. Only after that passes does `push_source`
-   push the verified commit from a clean repository with no hooks and an askpass credential
-   helper. Builds then produce Windows (x64/arm64), macOS (arm64/x64) and Linux (x64/arm64)
-   desktop artifacts plus CLI archives via `.github/workflows/release-desktop.yml`.
-6. `publish` stages the same integrity-checked automation files, re-checks the final audit gate,
+   Before upload, `audit-gate.mjs prune` validates every allowlisted report/summary/repair/
+   diagnostic/index file against the loop state, rejects symlinks and extra/missing/forged
+   files, and rewrites canonical sanitized content.
+5. `finalize_audit` downloads every state and per-round report artifact, verifies contiguous
+   round history, SHA linkage, target/max limits, metadata and automation hashes, cross-checks
+   per-round reports against the cumulative state, rejects symlinks/extra/missing files,
+   re-runs `audit-gate.mjs prune` and `audit-gate.mjs final-gate`, and publishes the final
+   `trulyopen-audit-report` and `trulyopen-candidate` artifacts plus `source_sha`, `audit_sha`,
+   `audit_rounds_completed`, `audit_clean_round`, `candidate` and `automation_sha` outputs. The
+   final gate requires at least 5 successful rounds, a clean last round, and
+   `audit_sha == SOURCE_SHA`; any commit after the last audit invalidates it, and failure is
+   fail-closed so no push/build/publish can start. A separate `verify_candidate` job then
+   re-runs the full verification suite on a clean checkout from the finalized candidate bundle
+   in a fresh runner (no secrets) and re-checks the audit/SHA gate. Only after that passes does
+   `push_source` push the verified commit from a clean repository with no hooks and an askpass
+   credential helper. Builds then produce Windows (x64/arm64), macOS (arm64/x64) and Linux
+   (x64/arm64) desktop artifacts plus CLI archives via
+   `.github/workflows/release-desktop.yml`.
+6. `publish` stages the same integrity-checked automation files (including the reusable round
+   workflow), re-checks the finalize_audit outputs and final audit gate,
    validates the exact expected asset set, scans extracted CLI archives with the precise
    `scan-telemetry.mjs` scanner (candidate-owned outputs are checked for all patterns including
    PostHog; third-party `node_modules` files are checked for T3-specific endpoints/identifiers but
@@ -101,19 +124,17 @@ jobs fetch source and release assets without credentials.
 
 ## Failure handling
 
-If the initial agent, any audit round, report validation, repair, per-round verification, the
-final SHA gate, clean verification or any build fails, `notify_failure` opens (or comments on) an
-issue titled `trulyopen release failed: vX.Y.Z` (or `resolve` if resolution fails). Nothing is
-built or published on failure; scheduled runs skip that tag only when an open issue is authored
-by `github-actions[bot]` (or the repository owner) and carries the workflow run marker/body used
-by `notify_failure`, preventing public title spoofing from suppressing automatic releases. Fix
+If the initial agent, any audit RoundJob, report validation, repair, per-round verification,
+`finalize_audit`, clean verification or any build fails (including a job timeout/cancellation),
+`notify_failure` opens (or comments on) an issue titled `trulyopen release failed: vX.Y.Z` (or
+`resolve` if resolution fails). Nothing is built or published on failure. Failed RoundJobs
+always upload sanitized failure diagnostics and the per-round sanitized report artifact; the
+final `trulyopen-audit-report` artifact is uploaded after the audit history is finalized. Fix
 the problem, close the issue, and dispatch manually (`force: true` if a published release already
-exists). A leftover draft release from a partial publish is
-deleted by `notify_failure` and replaced automatically on the next attempt; a `force`
-replacement uploads and verifies its staged draft before deleting the old published release. A successful publish closes
-the matching issue. The sanitized `trulyopen-audit-report` artifact is uploaded even for failed
-runs so the failing round's safe report or `diagnostics.json` summary can be inspected without
-exposing secrets or raw logs.
+exists). A leftover draft release from a partial publish is deleted by `notify_failure` and
+replaced automatically on the next attempt; a `force` replacement uploads and verifies its
+staged draft before deleting the old published release. A successful publish closes the matching
+issue.
 
 ## Notes
 
@@ -184,14 +205,21 @@ exposing secrets or raw logs.
   denies the interactive `question` tool and network `websearch`/`webfetch` tools so unattended
   runs cannot stall on input forms (for example an unconfigured Web Search provider choice) or
   send repository data to arbitrary URLs. Prompt documents (`AUDIT.md`,
-  `DE-TELEMETRY.md`) and every inline initial/repair prompt are intentionally detailed and locked
-  by static tests. Timeouts: 5400 s (90 min) per audit subagent inside a 100-minute audit step;
-  7200 s (120 min) per repair subagent inside a 130-minute repair step; initial agent/repair also
-  7200 s/130 min; 60 min per round verification and for final clean verification; 15 min per
-  round commit; 10 min for validate/finalize/final-gate/prune; `prepare` remains at GitHub's
-  hard 360-minute (6 h) job cap. The loop stays in the single `prepare` job (no job split) so
-  state, reports, candidate bundle and secret isolation remain in one runner; observed clean
-  audits take roughly 7–17 minutes each, so five rounds normally fit the 6-hour cap. Any step or
-  the whole job exceeding its cap fails closed and blocks push/build/publish—no gate is skipped
-  and the run must be dispatched again after addressing the cause. At most 15 rounds total
-  (5-10 target plus extra rounds) and one repair pass per round bound execution.
+  `DE-TELEMETRY.md`) and every initial/repair and reusable round prompt are intentionally
+  detailed and locked by static tests. Timeouts: each independent RoundJob is capped at GitHub's
+  360-minute job timeout and runs one audit step at a time (5400 s / 90 min per subagent inside
+  a 100-minute audit step; 7200 s / 120 min per repair subagent inside a 130-minute repair step;
+  verification 60 min; commit 15 min; validate/finalize/package/prune 10 min; prepare and
+  finalize_audit each bounded well under the 360-minute cap). Splitting every round into its own
+  job and runner means a repaired or clean round can be retried independently without rerunning
+  earlier completed rounds, while state/report transfer is artifact-based and integrity-checked.
+  Any step or job exceeding its cap fails closed and blocks push/build/publish—no gate is
+  skipped and the run must be dispatched again after addressing the cause. At most 15 rounds
+  total (5-10 target plus extra rounds) and one repair pass per round bound execution.
+- Artifact/state flow: `prepare` uploads `trulyopen-state-after-round-0`; each RoundJob downloads
+  the previous state, uploads the cumulative `trulyopen-state-after-round-N` plus its
+  `trulyopen-audit-report-round-N` report (and sanitized failure diagnostics on failure);
+  `finalize_audit` downloads all state/report artifacts, validates the contiguous chain, and
+  uploads `trulyopen-audit-report` and `trulyopen-candidate` for `verify_candidate` and later
+  jobs. Every RoundJob call maps only the controlled agent secret explicitly (no
+  `secrets: inherit`) and runs with read-only `actions`/`contents` permissions.

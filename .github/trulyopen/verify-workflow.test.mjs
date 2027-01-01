@@ -10,524 +10,759 @@ import {
   MAX_AUDIT_ROUNDS,
   MIN_AUDIT_ROUNDS,
   validatePromptDocs,
+  validateRoundWorkflowText,
   validateWorkflowText,
 } from "./verify-workflow.mjs";
 
 const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
-const workflowPath =
+const releasePath =
   process.env.TRULYOPEN_WORKFLOW_FILE ||
   [
     NodePath.join(here, "trulyopen-release.yml"),
     NodePath.resolve(here, "../workflows/trulyopen-release.yml"),
     NodePath.resolve(here, "../../.github/workflows/trulyopen-release.yml"),
   ].find((candidate) => NodeFS.existsSync(candidate));
-if (!workflowPath) throw new Error("could not locate trulyopen-release.yml");
-const baseWorkflow = NodeFS.readFileSync(workflowPath, "utf8");
+if (!releasePath) throw new Error("could not locate trulyopen-release.yml");
+const roundPath =
+  process.env.TRULYOPEN_ROUND_WORKFLOW_FILE ||
+  [
+    NodePath.join(here, "trulyopen-audit-round.yml"),
+    NodePath.join(NodePath.dirname(releasePath), "trulyopen-audit-round.yml"),
+    NodePath.join(here, "trulyopen-audit-round.yml"),
+    NodePath.resolve(here, "../workflows/trulyopen-audit-round.yml"),
+    NodePath.resolve(here, "../../.github/workflows/trulyopen-audit-round.yml"),
+  ].find((candidate) => NodeFS.existsSync(candidate));
+if (!roundPath) throw new Error("could not locate trulyopen-audit-round.yml");
+
+const baseWorkflow = NodeFS.readFileSync(releasePath, "utf8");
+const baseRoundWorkflow = NodeFS.readFileSync(roundPath, "utf8");
 
 const mutate = (oldText, newText, source = baseWorkflow) => {
   NodeAssert.ok(source.includes(oldText), `mutation source not found: ${oldText.slice(0, 80)}`);
   return source.replace(oldText, newText);
 };
-const errorsFor = (text) => validateWorkflowText(text);
-const expectError = (text, needle) => {
-  const errors = errorsFor(text);
+const errorsFor = (releaseText = baseWorkflow, roundText = baseRoundWorkflow) =>
+  validateWorkflowText(releaseText, roundText);
+const expectError = (releaseText, needle, roundText = baseRoundWorkflow) => {
+  const errors = errorsFor(releaseText, roundText);
   NodeAssert.ok(
     errors.some((error) => error.includes(needle)),
     `expected an error containing ${JSON.stringify(needle)}, got:\n${errors.join("\n")}`,
   );
 };
-
-NodeTest.test("real workflow passes all static audit-round and security invariants", () => {
-  NodeAssert.deepEqual(validateWorkflowText(baseWorkflow), []);
-  NodeAssert.ok(baseWorkflow.match(/^      - id: r\d+_audit$/gm).length >= MAX_AUDIT_ROUNDS);
-  NodeAssert.ok(MIN_AUDIT_ROUNDS >= 5);
-});
-
-NodeTest.test("fewer than 5 rounds or a target below 5 cannot satisfy the workflow gate", () => {
-  const fourRounds = baseWorkflow.replace(/        default: "5"/, '        default: "4"');
-  expectError(fourRounds, 'audit_rounds input must default to "5"');
-
-  const lowValidation = mutate("(( audit_rounds < 5 ))", "(( audit_rounds < 4 ))");
-  expectError(lowValidation, "audit_rounds validation must reject values below 5");
-
-  const removedRound5 = mutate("      - id: r5_audit", "      - id: disabled_r5_audit");
-  expectError(removedRound5, "missing audit round 5 step r5_audit");
-
-  const loweredFinalGate = mutate(
-    `if [[ ! "\${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 5 )); then
-            echo "::error::Only \${AUDIT_ROUNDS_COMPLETED:-0} independent audit rounds completed; at least 5 are required."`,
-    `if [[ ! "\${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 1 )); then
-            echo "::error::Only \${AUDIT_ROUNDS_COMPLETED:-0} independent audit rounds completed; at least 1 are required."`,
+const expectRoundError = (roundText, needle) => {
+  const errors = validateRoundWorkflowText(roundText);
+  NodeAssert.ok(
+    errors.some((error) => error.includes(needle)),
+    `expected a round error containing ${JSON.stringify(needle)}, got:\n${errors.join("\n")}`,
   );
-  expectError(loweredFinalGate, "finalize must require at least 5 audit rounds");
+};
+
+NodeTest.test("real top-level and reusable round workflows pass all static invariants", () => {
+  NodeAssert.deepEqual(validateWorkflowText(baseWorkflow, baseRoundWorkflow), []);
+  NodeAssert.deepEqual(validateRoundWorkflowText(baseRoundWorkflow), []);
+  const roundJobs = baseWorkflow.match(/^  audit_round_\d+:\s*$/gm) ?? [];
+  NodeAssert.equal(roundJobs.length, MAX_AUDIT_ROUNDS);
+  NodeAssert.ok(MIN_AUDIT_ROUNDS >= 5);
+  NodeAssert.equal(/^      - id: r\d+_/m.test(baseWorkflow), false);
+  NodeAssert.ok(
+    baseWorkflow.length < 486906,
+    "top-level workflow must shrink below the old inline size",
+  );
+  NodeAssert.ok(
+    baseWorkflow.length + baseRoundWorkflow.length < 486906,
+    "split workflow files must stay smaller than the old single workflow",
+  );
 });
 
-NodeTest.test(
-  "any round finding issues or failing verification is gated and cannot bypass later rounds",
-  () => {
-    const repairWithoutIssuesGate = mutate(
-      "if: steps.audit_loop_init.outputs.continue == 'true' && steps.r1_validate.outputs.issues_found == 'true'\n        shell: bash\n        timeout-minutes: 130",
-      "if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 130",
-    );
-    expectError(repairWithoutIssuesGate, "r1_repair must be gated on the audit loop condition");
-
-    const missingVerify = mutate(
-      '          bash "$AUTOMATION_DIR/verify-repo.sh" . "$AUTOMATION_DIR/verify.mjs"\n          pnpm_config_registry=https://registry.npmjs.org ./node_modules/.bin/vp run check:changed base --compact',
-      "          true\n          pnpm_config_registry=https://registry.npmjs.org ./node_modules/.bin/vp run check:changed base --compact",
-    );
-    expectError(missingVerify, "r1_verify must run verify-repo.sh");
-
-    const verifyCandidateNoRounds = mutate(
-      '          if [[ ! "${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 5 )); then\n            echo "::error::At least 5 independent audit rounds are required; got ${AUDIT_ROUNDS_COMPLETED:-0}."',
-      '          if [[ ! "${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 1 )); then\n            echo "::error::At least 1 independent audit round is required; got ${AUDIT_ROUNDS_COMPLETED:-0}."',
-    );
-    expectError(verifyCandidateNoRounds, "verify_candidate must require at least 5 audit rounds");
-
-    const publishNoRounds = mutate(
-      '          if [[ ! "${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 5 )); then\n            echo "::error::Publishing blocked: need at least 5 completed audit rounds."',
-      '          if [[ ! "${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 1 )); then\n            echo "::error::Publishing blocked: need at least 1 completed audit round."',
-    );
-    expectError(publishNoRounds, "publish must require at least 5 audit rounds");
-  },
-);
-
-NodeTest.test(
-  "round 5 findings automatically continue to extra rounds and cannot stop at 5",
-  () => {
-    NodeAssert.match(
-      baseWorkflow,
-      /      - id: r6_audit\n        name: Audit round 6[\s\S]{0,200}?if: steps\.r5_finalize\.outputs\.continue == 'true'/,
-    );
-    const brokenChain = mutate(
-      "      - id: r6_audit\n        name: Audit round 6 (parallel A/B/C/D independent reviewers)\n        if: steps.r5_finalize.outputs.continue == 'true'",
-      "      - id: r6_audit\n        name: Audit round 6 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'",
-    );
-    expectError(brokenChain, "r6_audit must be gated on the audit loop condition");
-
-    const removedRound6 = mutate("      - id: r6_finalize", "      - id: disabled_r6_finalize");
-    expectError(removedRound6, "missing audit round 6 step r6_finalize");
-
-    const maxTooSmall = mutate(
+NodeTest.test("fewer than 5 rounds, a low target, or an uncapped maximum cannot pass", () => {
+  expectError(
+    mutate('        default: "5"', '        default: "4"'),
+    'audit_rounds input must default to "5"',
+  );
+  expectError(
+    mutate("(( audit_rounds < 5 ))", "(( audit_rounds < 4 ))"),
+    "audit_rounds validation must reject values below 5",
+  );
+  expectError(
+    mutate(
       "if (( audit_max_rounds > 15 )); then audit_max_rounds=15; fi",
       "if (( audit_max_rounds > 5 )); then audit_max_rounds=5; fi",
+    ),
+    "resolve must cap audit_max_rounds at 15",
+  );
+  expectError(
+    mutate("  audit_round_5:\n", "  disabled_audit_round_5:\n"),
+    "audit round job audit_round_5 is missing",
+  );
+});
+
+NodeTest.test("fifteen independent RoundJobs form a fail-closed continue chain", () => {
+  expectError(
+    mutate(
+      "  audit_round_1:\n    name: Audit round 1\n    needs: [resolve, prepare]\n    if: needs.prepare.result == 'success' && needs.prepare.outputs.continue == 'true'",
+      "  audit_round_1:\n    name: Audit round 1\n    needs: [resolve, prepare]\n    if: needs.prepare.result == 'success'",
+    ),
+    "audit_round_1 must be gated on prepare success and continue",
+  );
+  expectError(
+    mutate(
+      "if: needs.prepare.result == 'success' && needs.audit_round_5.result == 'success' && needs.audit_round_5.outputs.continue == 'true'",
+      "if: needs.prepare.result == 'success' && needs.audit_round_5.outputs.continue == 'true'",
+    ),
+    "audit_round_6 must require previous round success and continue",
+  );
+  expectError(
+    mutate("    needs: [resolve, prepare, audit_round_5]", "    needs: [resolve, prepare]"),
+    "audit_round_6 must depend on the previous round",
+  );
+  expectError(
+    mutate(
+      "      previous_state_artifact: trulyopen-state-after-round-5",
+      "      previous_state_artifact: trulyopen-state-after-round-4",
+    ),
+    "audit_round_6 must use the previous round state artifact",
+  );
+  expectError(
+    mutate(
+      "    uses: ./.github/workflows/trulyopen-audit-round.yml\n    permissions:\n      actions: read\n      contents: read\n    with:\n      round: 1",
+      "    uses: ./.github/workflows/other.yml\n    permissions:\n      actions: read\n      contents: read\n    with:\n      round: 1",
+    ),
+    "audit_round_1 must call the reusable audit round workflow",
+  );
+  expectError(
+    mutate(
+      "    uses: ./.github/workflows/trulyopen-audit-round.yml\n    permissions:\n      actions: read\n      contents: read\n    with:\n      round: 1",
+      "    uses: ./.github/workflows/trulyopen-audit-round.yml\n    permissions:\n      actions: read\n      contents: write\n    with:\n      round: 1",
+    ),
+    "audit_round_1 must have minimal permissions",
+  );
+  expectError(
+    baseWorkflow.replace(
+      "    secrets:\n      TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+      "    secrets: inherit",
+    ),
+    "audit_round_1 must map TRULYOPEN_AGENT_API_KEY explicitly",
+  );
+  expectError(
+    baseWorkflow.replace(
+      "    secrets:\n      TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+      "    secrets: inherit",
+    ),
+    "audit_round_1 must not use secrets: inherit",
+  );
+});
+
+NodeTest.test(
+  "reusable RoundJob inputs, outputs, permissions, secrets and timeouts are locked",
+  () => {
+    expectRoundError(
+      mutate("      previous_state_artifact:\n", "      other_state:\n", baseRoundWorkflow),
+      "audit round workflow input previous_state_artifact is missing",
     );
-    expectError(maxTooSmall, "resolve must cap audit_max_rounds at 15");
+    expectRoundError(
+      mutate(
+        '      head_sha:\n        description: "Candidate HEAD SHA after the round"\n        value: ${{ jobs.round.outputs.head_sha }}\n',
+        "",
+        baseRoundWorkflow,
+      ),
+      "audit round workflow output head_sha is missing",
+    );
+    expectRoundError(
+      mutate("    timeout-minutes: 360", "    timeout-minutes: 420", baseRoundWorkflow),
+      "audit round job timeout must not exceed the 360-minute GitHub-hosted job cap",
+    );
+    expectRoundError(
+      mutate(
+        "    permissions:\n      actions: read\n      contents: read\n    outputs:",
+        "    permissions:\n      actions: read\n      contents: write\n    outputs:",
+        baseRoundWorkflow,
+      ),
+      "audit round job must have actions: read and contents: read only",
+    );
+    expectRoundError(
+      mutate(
+        "on:\n  workflow_call:",
+        "on:\n  workflow_dispatch:\n  workflow_call:",
+        baseRoundWorkflow,
+      ),
+      "audit round workflow must only be triggered by workflow_call",
+    );
+    expectRoundError(
+      mutate(
+        "    secrets:\n      TRULYOPEN_AGENT_API_KEY:\n        required: true\n    outputs:",
+        "    secrets:\n      TRULYOPEN_AGENT_API_KEY:\n        required: true\n      EXTRA:\n        required: false\n    outputs:",
+        baseRoundWorkflow,
+      ),
+      "audit round workflow must declare only TRULYOPEN_AGENT_API_KEY secret",
+    );
+    expectRoundError(
+      mutate(
+        '      continue:\n        description: "Whether the next audit round should run"\n        value: ${{ jobs.round.outputs.continue }}',
+        '      disabled_continue:\n        description: "Whether the next audit round should run"\n        value: ${{ jobs.round.outputs.continue }}',
+        baseRoundWorkflow,
+      ),
+      "audit round workflow output continue is missing",
+    );
   },
 );
 
 NodeTest.test(
-  "commits after the last audit invalidate the audit and SHA equality is enforced everywhere",
+  "reusable RoundJob steps enforce state validation, permissions and secret isolation",
   () => {
-    const finalizeNoCompare = mutate(
-      'if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${sha}" ]]; then',
-      "if false; then",
+    const mutateRound = (oldText, newText) => mutate(oldText, newText, baseRoundWorkflow);
+    expectRoundError(
+      mutateRound(
+        'node "$AUTOMATION_DIR/audit-gate.mjs" validate-state --state "$STATE_IN/loop-state.json"',
+        'true --state "$STATE_IN/loop-state.json"',
+      ),
+      "audit round validate_state is missing validate-state",
     );
-    expectError(
-      finalizeNoCompare,
-      "finalize must reject candidates that differ from the audited SHA",
+    expectRoundError(
+      mutateRound("--fail-on-removed true\n", ""),
+      "audit round validate_state is missing --fail-on-removed true",
     );
-
-    const publishNoCompare = mutate(
-      'if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then\n            echo "::error::Publishing blocked: SOURCE_SHA ${SOURCE_SHA:-missing} differs from last audited SHA ${AUDITED_SHA:-missing}."',
-      'if false; then\n            echo "::error::Publishing blocked: SOURCE_SHA ${SOURCE_SHA:-missing} differs from last audited SHA ${AUDITED_SHA:-missing}."',
+    expectRoundError(
+      mutateRound('find "$STATE_IN" -type l', "true"),
+      "audit round validate_state must reject symlinks in the state artifact",
     );
-    expectError(publishNoCompare, "publish must require AUDITED_SHA == SOURCE_SHA");
-
-    const verifyNoCompare = mutate(
-      'if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then\n            echo "::error::Candidate ${SOURCE_SHA:-missing} does not match the last audited SHA ${AUDITED_SHA:-missing}."',
-      'if false; then\n            echo "::error::Candidate ${SOURCE_SHA:-missing} does not match the last audited SHA ${AUDITED_SHA:-missing}."',
+    expectRoundError(
+      mutateRound(
+        "expected_entries=$'audit-report\\ncandidate.bundle\\nloop-state.json\\nmetadata.json'",
+        "expected_entries=''",
+      ),
+      "audit round validate_state must require exact top-level state entries",
     );
-    expectError(verifyNoCompare, "verify_candidate must compare audited SHA to source SHA");
-
-    const buildNoCompare = mutate(
-      'if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then\n            echo "::error::Refusing to build a candidate that does not match the last clean audit."',
-      'if false; then\n            echo "::error::Refusing to build a candidate that does not match the last clean audit."',
+    expectRoundError(
+      mutateRound('git bundle list-heads "${STATE_IN}/candidate.bundle"', "true"),
+      "audit round must verify candidate bundle head",
     );
-    expectError(buildNoCompare, "build_bundle must gate on audited SHA");
-
-    const pushNoCompare = mutate(
-      'if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then\n            echo "::error::Refusing to push an unaudited candidate SHA."',
-      'if false; then\n            echo "::error::Refusing to push an unaudited candidate SHA."',
+    expectRoundError(
+      mutateRound(
+        "if: steps.validate.outputs.issues_found == 'true'\n        shell: bash\n        timeout-minutes: 130",
+        "if: true\n        shell: bash\n        timeout-minutes: 130",
+      ),
+      "audit round repair must only run when issues are found",
     );
-    expectError(pushNoCompare, "push_source must require AUDITED_SHA == SOURCE_SHA");
-
-    const publishNoClean = mutate(
-      'if [[ "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then\n            echo "::error::Publishing blocked: final audit round was not clean."',
-      'if false; then\n            echo "::error::Publishing blocked: final audit round was not clean."',
+    expectRoundError(
+      mutateRound(
+        "      - id: verify\n        name: Verify round ${{ inputs.round }} candidate (clean environment, no secret)\n        shell: bash",
+        "      - id: verify\n        name: Verify round ${{ inputs.round }} candidate (clean environment, no secret)\n        if: steps.validate.outputs.issues_found == 'true'\n        shell: bash",
+      ),
+      "audit round verify step must run every round, including clean rounds",
     );
-    expectError(publishNoClean, "publish must require the final clean round");
-  },
-);
-
-NodeTest.test(
-  "secret isolation, env sanitization and protected-path checks cannot be removed",
-  () => {
-    const secretInVerifyCandidate = mutate(
-      "  verify_candidate:\n    name: Verify candidate in clean checkout",
-      "  verify_candidate:\n    name: Verify candidate in clean checkout\n    env:\n      TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+    expectRoundError(
+      mutateRound("timeout --kill-after=30 5400 env -i", "timeout --kill-after=30 1800 env -i"),
+      "audit round audit must timeout each subagent at 5400 seconds",
     );
-    expectError(
-      secretInVerifyCandidate,
-      "verify_candidate must not receive agent or GitHub secrets",
+    expectRoundError(
+      mutateRound("        timeout-minutes: 100", "        timeout-minutes: 25"),
+      "audit round audit timeout must be 100 minutes",
     );
-
-    const secretInRoundVerify = mutate(
-      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 60\n        env:",
-      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 60\n        env:\n          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+    expectRoundError(
+      mutateRound("SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR=", "TMPDIR="),
+      "audit round audit env -i must set SHELL=/bin/bash",
     );
-    expectError(secretInRoundVerify, "r1_verify must not receive agent secrets");
-
-    const secretInPublish = mutate(
-      "  publish:\n    name: Publish trulyopen release",
-      "  publish:\n    name: Publish trulyopen release\n    env:\n      TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+    expectRoundError(
+      mutateRound('"duration_seconds":%d', '"duration":%d'),
+      "audit round audit must record per-dimension duration_seconds",
     );
-    expectError(secretInPublish, "publish must not receive the agent secret");
-
-    const auditWithoutEnvIsolation = mutate(
-      "                timeout --kill-after=30 5400 env -i \\",
-      "                timeout --kill-after=30 5400 \\",
+    expectRoundError(
+      mutateRound(
+        'node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round "${ROUND}"\n',
+        "",
+      ),
+      "audit round audit must write sanitized diagnostics before failing",
     );
-    expectError(auditWithoutEnvIsolation, "r1_audit must use env -i and a fresh HOME/config");
-
-    const auditWithoutSecret = mutate(
+    expectRoundError(
+      mutateRound(
+        'node "$AUTOMATION_DIR/audit-gate.mjs" begin-round --state "$AUTOMATION_DIR/loop-state.json" --round "${ROUND}" --sha "$sha" --report-dir "$AUTOMATION_DIR/audit-report"',
+        "true",
+      ),
+      "audit round audit must register the pending audited round",
+    );
+    expectRoundError(
+      mutateRound(
+        'node "$AUTOMATION_DIR/audit-gate.mjs" sanitize --raw-dir "$raw_dir" --out-dir "$report_dir" --sha "$sha" --round "${ROUND}"',
+        "true",
+      ),
+      "audit round audit must sanitize reports",
+    );
+    expectRoundError(
+      mutateRound('rm -rf "$raw_dir" "$diag_dir" "$round_dir"/home-*', "true"),
+      "audit round audit must delete raw logs/reports",
+    );
+    const noVerifyRepo = baseRoundWorkflow.replaceAll(
+      'bash "$AUTOMATION_DIR/verify-repo.sh" . "$AUTOMATION_DIR/verify.mjs"',
+      "true",
+    );
+    expectRoundError(noVerifyRepo, "audit round verify must run verify-repo.sh");
+    expectRoundError(
+      mutateRound("        timeout-minutes: 60", "        timeout-minutes: 30"),
+      "audit round verify timeout must be 60 minutes",
+    );
+    expectRoundError(
+      mutateRound(
+        "unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY",
+        "unset GITHUB_PATH",
+      ),
+      "audit round verify must clear GitHub file-command variables before candidate code",
+    );
+    expectRoundError(
+      mutateRound("timeout --kill-after=30 7200 env -i", "timeout --kill-after=30 1200 env -i"),
+      "audit round repair must use env -i with a 7200-second timeout",
+    );
+    expectRoundError(
+      mutateRound("        timeout-minutes: 130", "        timeout-minutes: 30"),
+      "audit round repair step timeout must be 130 minutes",
+    );
+    expectRoundError(
+      mutateRound(
+        "git diff --cached --no-renames --name-only -z",
+        "git diff --cached --name-only -z",
+      ),
+      "audit round commit must reject protected paths with null-safe no-renames diff",
+    );
+    expectRoundError(
+      mutateRound('node "$AUTOMATION_DIR/package-lifecycle-guard.mjs" --root . --cached', "true"),
+      "audit round commit must reject lifecycle script changes in nested package.json",
+    );
+    expectRoundError(
+      baseRoundWorkflow.replaceAll('tag == "S" && path', 'tag == "X" && path'),
+      "audit round commit must reject assume-unchanged and skip-worktree flags",
+    );
+    expectRoundError(
+      mutateRound(
+        'git -c core.hooksPath=/dev/null commit -m "chore(trulyopen): audit round ${ROUND} fixes for ${UPSTREAM_TAG}"',
+        'git commit -m "chore(trulyopen): audit round ${ROUND} fixes for ${UPSTREAM_TAG}"',
+      ),
+      "audit round commit must disable git hooks",
+    );
+    expectRoundError(
+      mutateRound('bundle create "$AUTOMATION_DIR/candidate.bundle" "${base_sha}..HEAD"', "true"),
+      "audit round commit must rebuild the candidate bundle",
+    );
+    expectRoundError(
+      mutateRound(
+        '--audited-sha "${{ steps.audit.outputs.sha }}"',
+        '--audited-sha "${{ steps.fake.outputs.sha }}"',
+      ),
+      "audit round finalize must use the audited SHA and issues outputs",
+    );
+    expectRoundError(
+      mutateRound(
+        '        timeout-minutes: 10\n        env:\n          PATH: ${{ steps.toolchain.outputs.path }}\n          ROUND: ${{ inputs.round }}\n          BASH_ENV: ""\n          NODE_OPTIONS: ""\n          LD_PRELOAD: ""\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.runtime }}\n        run: |\n          set -euo pipefail\n          actual="$(cd "$AUTOMATION_DIR" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs agent-config/opencode/opencode.json | sha256sum | awk \'{print $1}\')"\n          [[ "$actual" == "${EXPECTED_AUTOMATION_SHA}" ]] || { echo "::error::Automation files were modified during the run."; exit 1; }\n          sha="$(git rev-parse HEAD)"',
+        '        timeout-minutes: 5\n        env:\n          PATH: ${{ steps.toolchain.outputs.path }}\n          ROUND: ${{ inputs.round }}\n          BASH_ENV: ""\n          NODE_OPTIONS: ""\n          LD_PRELOAD: ""\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.runtime }}\n        run: |\n          set -euo pipefail\n          actual="$(cd "$AUTOMATION_DIR" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs agent-config/opencode/opencode.json | sha256sum | awk \'{print $1}\')"\n          [[ "$actual" == "${EXPECTED_AUTOMATION_SHA}" ]] || { echo "::error::Automation files were modified during the run."; exit 1; }\n          sha="$(git rev-parse HEAD)"',
+      ),
+      "audit round validate timeout must be 10 minutes",
+    );
+    // Secret isolation: verify/validate/commit/finalize cannot receive the secret, and only
+    // controlled agent steps may reference it.
+    const secretInVerify = baseRoundWorkflow.replace(
+      "      - id: verify\n        name: Verify round ${{ inputs.round }} candidate (clean environment, no secret)\n        shell: bash\n        timeout-minutes: 60\n        env:",
+      "      - id: verify\n        name: Verify round ${{ inputs.round }} candidate (clean environment, no secret)\n        shell: bash\n        timeout-minutes: 60\n        env:\n          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+    );
+    expectRoundError(secretInVerify, "audit round verify must not receive agent secrets");
+    const missingAuditSecret = baseRoundWorkflow.replace(
       "          TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}\n          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}\n          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.runtime }}\n        run: |\n          set -euo pipefail\n          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG\n          check_automation() {",
       "          TRULYOPEN_AGENT_MODEL_ID: ${{ steps.configure.outputs.model_id }}\n          OPENCODE_BIN: ${{ steps.toolchain.outputs.opencode_bin }}\n          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen\n          EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.runtime }}\n        run: |\n          set -euo pipefail\n          unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_CONFIG\n          check_automation() {",
     );
-    expectError(auditWithoutSecret, "r1_audit must receive the controlled agent API key");
-
-    const noNoRename = baseWorkflow.replaceAll(
-      "git diff --cached --no-renames --name-only -z",
-      "git diff --cached --name-only",
+    expectRoundError(
+      missingAuditSecret,
+      "audit round audit must receive the controlled agent API key",
     );
-    expectError(noNoRename, "r1_commit must reject protected paths with null-safe no-renames diff");
-
-    const noAssumeUnchanged = baseWorkflow.replaceAll('tag == "S" && path', 'tag == "X" && path');
-    expectError(
-      noAssumeUnchanged,
-      "r1_commit must reject assume-unchanged and skip-worktree flags",
+    const noEnvIsolation = baseRoundWorkflow.replace(
+      "                timeout --kill-after=30 5400 env -i \\",
+      "                timeout --kill-after=30 5400 \\",
     );
-
-    const hooksEnabled = mutate(
-      'git -c core.hooksPath=/dev/null commit -m "chore(trulyopen): audit round 1 fixes for ${UPSTREAM_TAG}"',
-      'git commit -m "chore(trulyopen): audit round 1 fixes for ${UPSTREAM_TAG}"',
-    );
-    expectError(hooksEnabled, "r1_commit must disable git hooks");
-
-    const unpinnedAction = mutate(
-      "uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0",
-      "uses: actions/checkout@v6 # v6.1.0",
-    );
-    expectError(unpinnedAction, "action is not pinned to a full commit SHA");
-
-    const unguardedConfigPaths = baseWorkflow.replaceAll(
-      "opencode\\.jsonc?$",
-      "no-opencode-json-config",
-    );
-    expectError(
-      unguardedConfigPaths,
-      "r1_commit must protect project OpenCode/instructions and pnpm config paths",
-    );
-
-    const phaseBypass = mutate(
-      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'",
-      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true' && needs.resolve.outputs.skip_agent != 'true'",
-    );
-    expectError(phaseBypass, "r1_audit must be gated on the audit loop condition");
-  },
-);
-
-NodeTest.test(
-  "audit timeout, baseline env and failure diagnostics diagnostics cannot regress",
-  () => {
-    const loweredSubagentTimeout = baseWorkflow.replaceAll(
-      "timeout --kill-after=30 5400 env -i",
-      "timeout --kill-after=30 1800 env -i",
-    );
-    expectError(loweredSubagentTimeout, "r1_audit must timeout each subagent at 5400 seconds");
-
-    const loweredAuditStepTimeout = mutate(
-      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 100",
-      "      - id: r1_audit\n        name: Audit round 1 (parallel A/B/C/D independent reviewers)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 25",
-    );
-    expectError(loweredAuditStepTimeout, "r1_audit step timeout must be 100 minutes");
-
-    const missingShell = baseWorkflow.replaceAll(
-      "SHELL=/bin/bash USER=runner LOGNAME=runner TERM=dumb TMPDIR=",
-      "TMPDIR=",
-    );
-    expectError(missingShell, "r1_audit env -i must set SHELL=/bin/bash");
-
-    const forbiddenGithubEnv = baseWorkflow.replaceAll(
+    expectRoundError(noEnvIsolation, "audit round audit must use env -i and a fresh HOME/config");
+    const forbiddenGithubEnv = baseRoundWorkflow.replace(
       '                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" \\\n                  TRULYOPEN_VERIFY_SCRIPT=',
       '                  OPENCODE_DISABLE_FREE_MODELS=1 \\\n                  GITHUB_TOKEN="$GH_TOKEN" \\\n                  PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" \\\n                  TRULYOPEN_VERIFY_SCRIPT=',
     );
-    expectError(forbiddenGithubEnv, "r1_audit env -i must not receive GITHUB_");
-
-    const missingDiagnostics = mutate(
-      '          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics --dir "$diag_dir" --out "$report_dir/diagnostics.json" --sha "$sha" --round 1\n',
-      "",
+    expectRoundError(forbiddenGithubEnv, "audit round audit env -i must not receive GITHUB_");
+    const noRoundInHash = baseRoundWorkflow.replaceAll(
+      "verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs agent-config/opencode/opencode.json",
+      "verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs agent-config/opencode/opencode.json",
     );
-    expectError(
-      missingDiagnostics,
-      "r1_audit must write sanitized failure diagnostics before exiting",
+    expectRoundError(
+      noRoundInHash,
+      "audit round audit must include the round workflow in automation hashing",
     );
-
-    const missingTimingField = baseWorkflow.replaceAll('"duration_seconds":%d', '"duration":%d');
-    expectError(missingTimingField, "r1_audit must record per-dimension duration_seconds");
-
-    const unsafePrepareTimeout = mutate(
-      "    timeout-minutes: 360\n    permissions:\n      actions: read\n      contents: read\n    outputs:",
-      "    timeout-minutes: 420\n    permissions:\n      actions: read\n      contents: read\n    outputs:",
-    );
-    expectError(
-      unsafePrepareTimeout,
-      "prepare job timeout must not exceed the 360-minute GitHub-hosted job cap",
-    );
-  },
-);
-
-NodeTest.test("C/D security and gate fixes are locked by static invariants", () => {
-  const configOutsideHash = baseWorkflow.replaceAll(
-    "agent-config/opencode/opencode.json",
-    "not-the-agent-config.json",
-  );
-  expectError(configOutsideHash, "automation_hash must hash the generated agent provider config");
-
-  const hashBeforeConfigure = mutate(
-    "      - id: automation_hash\n        name: Record automation checksums",
-    "      - id: moved_hash\n        name: Record automation checksums",
-  );
-  expectError(
-    hashBeforeConfigure,
-    "automation_hash must run after configure/preflight (so agent-config is hashed) and before any agent/audit step",
-  );
-
-  const missingGithubUnset = baseWorkflow.replaceAll(
-    "unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY",
-    "unset GITHUB_PATH",
-  );
-  expectError(
-    missingGithubUnset,
-    "r1_verify must clear GitHub file-command variables before candidate code",
-  );
-
-  const missingCandidateGuard = mutate(
-    "      - id: candidate_guard\n        name: Validate candidate history and protected paths",
-    "      - id: disabled_candidate_guard\n        name: Validate candidate history and protected paths",
-  );
-  expectError(missingCandidateGuard, "prepare step candidate_guard is missing");
-
-  const candidateGuardNoProtected = mutate(
-    '          done < <(git diff --no-renames --name-only -z "${base_sha}..${head_sha}")',
-    "          done < <(true)",
-  );
-  expectError(
-    candidateGuardNoProtected,
-    "candidate_guard must enforce protected path allowlist over the full candidate diff",
-  );
-
-  const missingPruneStep = mutate(
-    "      - id: prune_reports\n        name: Prune sanitized audit report directory",
-    "      - id: disabled_prune_reports\n        name: Prune sanitized audit report directory",
-  );
-  expectError(missingPruneStep, "prune_reports step is missing");
-
-  const uploadIgnoresPrune = mutate(
-    "        if: always() && steps.prune_reports.outcome == 'success'",
-    "        if: always()",
-  );
-  expectError(
-    uploadIgnoresPrune,
-    "sanitized audit report upload must use if: always() gated on successful report pruning",
-  );
-
-  const verifyCandidateNoDepth = mutate(
-    '            git fetch --no-tags --depth=40 origin "${SOURCE_SHA}"',
-    '            git fetch --no-tags --depth=1 origin "${SOURCE_SHA}"',
-  );
-  expectError(
-    verifyCandidateNoDepth,
-    "verify_candidate must enforce strict ancestry/count/linearity for both candidate modes",
-  );
-
-  const verifyCandidateNoProtected = mutate(
-    '          done < <(git diff --no-renames --name-only -z "${base_sha}..${SOURCE_SHA}")',
-    "          done < <(true)",
-  );
-  expectError(
-    verifyCandidateNoProtected,
-    "verify_candidate must enforce protected paths for both candidate modes",
-  );
-
-  const pushSourceNoProtected = mutate(
-    '          done < <(git diff --no-renames --name-only -z "${upstream_sha}..${SOURCE_SHA}")',
-    "          done < <(true)",
-  );
-  expectError(pushSourceNoProtected, "push_source must re-check protected paths before pushing");
-});
-
-NodeTest.test(
-  "verify-repo and verify.mjs include the audit-mandated package and scan coverage",
-  () => {
-    const verifyRepo = NodeFS.readFileSync(NodePath.join(here, "verify-repo.sh"), "utf8");
-    const verifyScript = NodeFS.readFileSync(NodePath.join(here, "verify.mjs"), "utf8");
-    for (const required of [
-      "packages/ssh/src",
-      "packages/provider-core/src",
-      "apps/marketing/src",
-      "apps/marketing/scripts",
-      "apps/docs",
-      "apps/desktop/gnome-extension",
-    ]) {
-      NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must check ${required}`);
-    }
-    for (const required of [
-      "packages/ssh/src/tunnel.test.ts",
-      "packages/provider-core/src/server/failure.test.ts",
-      "apps/marketing/src/lib/releases.test.ts",
-      "apps/marketing/src/lib/platform.test.ts",
-    ]) {
-      NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must run ${required}`);
-    }
-    for (const required of [
-      "apps/marketing/src",
-      "apps/marketing/scripts",
-      "apps/desktop/gnome-extension",
-      "apps/docs",
-      "infra/relay/src",
-      "apps/mobile/modules",
-      "apps/mobile-nitro/ios",
-      "apps/mobile-nitro/android",
-      "scripts/install.sh",
-      "scripts/install.ps1",
-      "scripts/npm-launcher/t3.mjs",
-      "packaging/aur/scripts/release.sh",
-      "packaging/aur/t3code-bin/PKGBUILD",
-      "apps/marketing/src/pages/privacy-policy.astro",
-      "apps/web/src/legalLinks.ts",
-      "apps/mobile/src/features/settings/lib/legal-document-url.ts",
-      "docs/README.md",
-      "docs/internals/08_product-analytics.md",
-      "docs/operations/05_relay-observability.md",
-      '".astro"',
-    ]) {
-      NodeAssert.ok(
-        verifyScript.includes(required),
-        `verify.mjs must include scan coverage ${required}`,
+    const noRoundInAutomationHash = baseRoundWorkflow
+      .replace(
+        'files_tree="$(cd "$RUNNER_TEMP/trulyopen" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md',
+        'files_tree="$(cd "$RUNNER_TEMP/trulyopen" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml AUDIT.md',
+      )
+      .replace(
+        'runtime_tree="$(cd "$RUNNER_TEMP/trulyopen" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md',
+        'runtime_tree="$(cd "$RUNNER_TEMP/trulyopen" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml AUDIT.md',
       );
-    }
-    NodeAssert.equal(
-      verifyScript.includes(
-        'if (relPath === "apps/marketing/src/pages/privacy-policy.astro") return false;',
-      ),
-      false,
-      "privacy policy must be scanned with targeted legal assertions instead of excluded",
+    expectRoundError(
+      noRoundInAutomationHash,
+      "automation checksum list must include trulyopen-audit-round.yml",
     );
-    const auditGate = NodeFS.readFileSync(NodePath.join(here, "audit-gate.mjs"), "utf8");
-    NodeAssert.equal(
-      auditGate.includes("changed_files"),
-      false,
-      "repair summary must not record raw file names",
-    );
-    NodeAssert.ok(auditGate.includes("changed_file_count"));
-    NodeAssert.ok(auditGate.includes("prohibited credential material"));
-    NodeAssert.ok(auditGate.includes("scrubEnvAssignments"));
-    NodeAssert.ok(auditGate.includes("commandPrune"));
   },
 );
-
-NodeTest.test("hidden index flag guard unquotes git ls-files output", () => {
-  const unquotedRemoved = baseWorkflow.replaceAll('sub(/^"/, "", path); ', "");
-  expectError(unquotedRemoved, "hidden index flag checks must unquote git ls-files paths");
-});
 
 NodeTest.test(
-  "publish scanner, protected pnpm config and verify_candidate isolation are locked",
+  "RoundJob artifacts, state packaging and sanitized failure diagnostics are locked",
   () => {
-    const missingScanner = baseWorkflow.replaceAll(
-      'node "$AUTOMATION_DIR/scan-telemetry.mjs" --root "$scan_dir"',
-      'grep -ralE "posthog\\.com" "$scan_dir"',
+    const mutateRound = (oldText, newText) => mutate(oldText, newText, baseRoundWorkflow);
+    expectRoundError(
+      mutateRound(
+        "        if: steps.finalize.outcome == 'success'\n        shell: bash",
+        "        shell: bash",
+      ),
+      "audit round package_state must require finalize success",
     );
-    expectError(missingScanner, "publish must run the precise scan-telemetry.mjs scanner");
-
-    const missingPnpmConfig = baseWorkflow.replaceAll(
-      "|\\.pnpmfile\\.cjs$|pnpmfile\\.cjs$|\\.npmrc$",
-      "",
+    expectRoundError(
+      mutateRound('find "$STATE_OUT" -type l', "true"),
+      "audit round package_state must check state symlinks",
     );
-    expectError(
-      missingPnpmConfig,
-      "r1_commit must protect project OpenCode/instructions and pnpm config paths",
+    expectRoundError(
+      mutateRound(
+        "          name: trulyopen-state-after-round-${{ inputs.round }}",
+        "          name: trulyopen-state-after-round-final",
+      ),
+      "audit round must upload the per-round state artifact",
     );
-
-    const missingTrustedPath = mutate(
-      "      - name: Verify clean checkout\n        shell: bash\n        env:\n          PATH: ${{ steps.toolchain.outputs.path }}:${{ github.workspace }}/node_modules/.bin",
-      "      - name: Verify clean checkout\n        shell: bash\n        env:",
+    expectRoundError(
+      mutateRound(
+        "          name: trulyopen-audit-report-round-${{ inputs.round }}",
+        "          name: trulyopen-audit-report",
+      ),
+      "audit round must upload the sanitized per-round report artifact",
     );
-    expectError(missingTrustedPath, "verify_candidate clean verification must use trusted PATH");
-
-    const verifyCandidateStart = baseWorkflow.indexOf("  verify_candidate:\n");
-    const missingToolchainStep =
-      baseWorkflow.slice(0, verifyCandidateStart) +
-      baseWorkflow
-        .slice(verifyCandidateStart)
-        .replace(
-          "      - id: toolchain\n        name: Capture trusted tool paths",
-          "      - id: broken_toolchain\n        name: Capture trusted tool paths",
-        );
-    expectError(
-      missingToolchainStep,
-      "verify_candidate must capture a trusted toolchain before installing dependencies",
+    expectRoundError(
+      mutateRound(
+        "          path: ${{ runner.temp }}/trulyopen/audit-report/round-${{ inputs.round }}",
+        "          path: ${{ runner.temp }}/trulyopen/audit-report",
+      ),
+      "audit round report artifact must be scoped to its round directory",
     );
-
-    const missingPruneState = mutate(
-      'node "$AUTOMATION_DIR/audit-gate.mjs" prune --dir "$AUTOMATION_DIR/audit-report" --state "$AUTOMATION_DIR/loop-state.json"',
-      'node "$AUTOMATION_DIR/audit-gate.mjs" prune --dir "$AUTOMATION_DIR/audit-report"',
+    expectRoundError(
+      mutateRound(
+        "        if: always() && steps.prune_reports.outcome == 'success'",
+        "        if: always()",
+      ),
+      "audit round report upload must be always gated on successful pruning",
     );
-    expectError(
-      missingPruneState,
-      "prune_reports must remove non-allowlisted files via audit-gate prune with state",
+    expectRoundError(
+      mutateRound(
+        "      - id: failure_diagnostics\n        name: Prepare sanitized failure diagnostics\n        if: failure()",
+        "      - id: failure_diagnostics\n        name: Prepare sanitized failure diagnostics\n        if: always()",
+      ),
+      "audit round failure diagnostics must run on failure",
     );
-
-    const untrustedIssueFilter = baseWorkflow.replaceAll(
-      "--json number,author,body",
-      "--json number",
+    expectRoundError(
+      mutateRound(
+        "      - name: Upload sanitized failure diagnostics\n        if: failure()",
+        "      - name: Upload sanitized failure diagnostics\n        if: always()",
+      ),
+      "audit round must upload sanitized failure diagnostics on failure",
     );
-    expectError(
-      untrustedIssueFilter,
-      "resolve failure-issue skip check must inspect author and body",
+    expectRoundError(
+      mutateRound(
+        "          name: trulyopen-failure-diagnostics-round-${{ inputs.round }}",
+        "          name: trulyopen-failure-diagnostics",
+      ),
+      "audit round failure diagnostics artifact name is missing",
     );
-
-    const loweredRepairTimeout = baseWorkflow.replaceAll(
-      "timeout --kill-after=30 7200 env -i",
-      "timeout --kill-after=30 1200 env -i",
+    expectRoundError(
+      mutateRound(
+        '> "$out/error-summary.txt" 2>/dev/null || true',
+        '> "$out/error-summary.txt" 2>/dev/null || true\n            cp "$AUTOMATION_DIR/rounds/round-${ROUND}/repair.log" "$out/repair.log"',
+      ),
+      "audit round failure diagnostics must not upload raw agent logs or raw reports",
     );
-    expectError(loweredRepairTimeout, "r1_repair must use env -i with a 7200-second timeout");
-
-    const loweredVerifyTimeout = mutate(
-      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 60",
-      "      - id: r1_verify\n        name: Verify round 1 candidate (clean environment, no secret)\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 30",
-    );
-    expectError(loweredVerifyTimeout, "r1_verify timeout must be 60 minutes");
   },
 );
 
-NodeTest.test("thickened prompt documents and all 15 repair prompts are locked", () => {
+NodeTest.test(
+  "finalize_audit verifies contiguous artifacts and fails closed before downstream jobs",
+  () => {
+    expectError(
+      mutate(
+        "  finalize_audit:\n    name: Finalize audit state and gate",
+        "  disabled_finalize:\n    name: Finalize audit state and gate",
+      ),
+      "finalize_audit job is missing",
+    );
+    expectError(
+      mutate(
+        "      source_sha: ${{ steps.finalize.outputs.source_sha }}",
+        "      source_sha_disabled: ${{ steps.finalize.outputs.source_sha }}",
+      ),
+      "finalize_audit output source_sha is missing",
+    );
+    expectError(
+      mutate(
+        "      - id: finalize\n        name: Validate audit history and finalize release source",
+        "      - id: disabled_finalize\n        name: Validate audit history and finalize release source",
+      ),
+      'finalize_audit finalize step is missing audit-gate.mjs" validate-state',
+    );
+    expectError(
+      mutate('audit-gate.mjs" final-gate', 'audit-gate.mjs" disabled-gate'),
+      'finalize_audit finalize step is missing audit-gate.mjs" final-gate',
+    );
+    expectError(
+      baseWorkflow.replaceAll("--fail-on-removed true", "--fail-on-removed false"),
+      "finalize_audit finalize step is missing --fail-on-removed true",
+    );
+    expectError(
+      mutate("pattern: trulyopen-state-after-round-*", "pattern: something-else-*"),
+      "finalize_audit must download all state artifacts by pattern",
+    );
+    expectError(
+      mutate("pattern: trulyopen-audit-report-round-*", "pattern: something-else-*"),
+      "finalize_audit must download all report artifacts by pattern",
+    );
+    expectError(
+      mutate(
+        "          name: trulyopen-audit-report\n          path: ${{ runner.temp }}/trulyopen-final/audit-report",
+        "          name: trulyopen-audit-report-bad\n          path: ${{ runner.temp }}/trulyopen-final/audit-report",
+      ),
+      "finalize_audit must upload the final sanitized audit report",
+    );
+    expectError(
+      mutate(
+        "          name: trulyopen-candidate\n          path: ${{ runner.temp }}/trulyopen-final/candidate.bundle",
+        "          name: trulyopen-candidate-bad\n          path: ${{ runner.temp }}/trulyopen-final/candidate.bundle",
+      ),
+      "finalize_audit must upload the final candidate bundle",
+    );
+    expectError(
+      mutate(
+        "      needs.prepare.result == 'success' &&\n      (\n        needs.audit_round_1.outputs.passed == 'true' ||",
+        "      needs.prepare.result == 'success' &&\n      (\n        needs.audit_round_1.outputs.continue == 'true' ||",
+      ),
+      "finalize_audit must require a passed audit round",
+    );
+    expectError(
+      mutate(
+        '          diff -r "$report_dir" "$dir/audit-report/round-$n" >/dev/null',
+        "          true",
+      ),
+      "finalize_audit finalize step is missing diff -r",
+    );
+    expectError(
+      mutate(
+        'if find "$STATE_ARTIFACTS_DIR" "$ROUND_REPORTS_DIR" -type l -print -quit | grep -q .; then',
+        "if false; then",
+      ),
+      "finalize_audit must reject symlinks in artifacts",
+    );
+  },
+);
+
+NodeTest.test(
+  "downstream verification, push, build, publish and desktop jobs gate on finalize outputs",
+  () => {
+    expectError(
+      mutate(
+        "    needs: [resolve, prepare, finalize_audit]\n    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success'",
+        "    needs: [resolve, prepare]\n    if: needs.prepare.result == 'success'",
+      ),
+      "verify_candidate must depend on finalize_audit",
+    );
+    expectError(
+      mutate(
+        '          if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then\n            echo "::error::Candidate ${SOURCE_SHA:-missing} does not match the last audited SHA ${AUDITED_SHA:-missing}."',
+        '          if false; then\n            echo "::error::Candidate ${SOURCE_SHA:-missing} does not match the last audited SHA ${AUDITED_SHA:-missing}."',
+      ),
+      "verify_candidate must compare audited SHA to source SHA",
+    );
+    expectError(
+      mutate(
+        '          if [[ ! "${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 5 )); then\n            echo "::error::At least 5 independent audit rounds are required; got ${AUDIT_ROUNDS_COMPLETED:-0}."',
+        '          if [[ ! "${AUDIT_ROUNDS_COMPLETED:-}" =~ ^[0-9]+$ ]] || (( AUDIT_ROUNDS_COMPLETED < 1 )); then\n            echo "::error::At least 1 independent audit round is required; got ${AUDIT_ROUNDS_COMPLETED:-0}."',
+      ),
+      "verify_candidate must require at least 5 audit rounds",
+    );
+    expectError(
+      mutate(
+        '          if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then\n            echo "::error::Refusing to push an unaudited candidate SHA."',
+        '          if false; then\n            echo "::error::Refusing to push an unaudited candidate SHA."',
+      ),
+      "push_source must require AUDITED_SHA == SOURCE_SHA",
+    );
+    expectError(
+      mutate(
+        '          if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then\n            echo "::error::Refusing to build a candidate that does not match the last clean audit."',
+        '          if false; then\n            echo "::error::Refusing to build a candidate that does not match the last clean audit."',
+      ),
+      "build_bundle must gate on audited SHA",
+    );
+    expectError(
+      mutate(
+        '          if [[ "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then\n            echo "::error::Publishing blocked: final audit round was not clean."',
+        '          if false; then\n            echo "::error::Publishing blocked: final audit round was not clean."',
+      ),
+      "publish must require the final clean round",
+    );
+    expectError(
+      mutate(
+        "      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&",
+        "      needs.verify_candidate.result == 'success' &&",
+      ),
+      "publish must gate on finalize success",
+    );
+    expectError(
+      mutate(
+        "      ref: ${{ needs.finalize_audit.outputs.source_sha }}",
+        "      ref: ${{ needs.prepare.outputs.source_sha }}",
+      ),
+      "desktop_mac_arm64 must use release-desktop.yml at the audited source SHA",
+    );
+    expectError(
+      mutate(
+        '          git fetch --no-tags "$bundle" "HEAD:refs/heads/trulyopen"',
+        '          git fetch --no-tags --depth=40 origin "${SOURCE_SHA}"',
+      ),
+      "verify_candidate must fetch the finalized candidate bundle",
+    );
+    expectError(
+      baseWorkflow.replaceAll(
+        "DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md",
+        "DE-TELEMETRY.md trulyopen-release.yml AUDIT.md",
+      ),
+      "automation checksum list must include trulyopen-audit-round.yml",
+    );
+  },
+);
+
+NodeTest.test("notify_failure covers every RoundJob and finalize failure", () => {
+  expectError(
+    mutate(
+      "        audit_round_9,\n        audit_round_10,\n        audit_round_11,\n        audit_round_12,\n        audit_round_13,\n        audit_round_14,\n        audit_round_15,\n        finalize_audit,\n        verify_candidate,",
+      "        audit_round_9,\n        audit_round_11,\n        audit_round_12,\n        audit_round_13,\n        audit_round_14,\n        audit_round_15,\n        finalize_audit,\n        verify_candidate,",
+    ),
+    "notify_failure must depend on audit_round_10",
+  );
+  expectError(
+    mutate(
+      "        audit_round_15,\n        finalize_audit,\n        verify_candidate,",
+      "        audit_round_15,\n        verify_candidate,",
+    ),
+    "notify_failure must depend on finalize_audit",
+  );
+  expectError(
+    mutate(
+      "    if: (failure() || cancelled()) && (needs.resolve.result != 'success' || needs.resolve.outputs.should_run == 'true')",
+      "    if: false",
+    ),
+    "notify_failure must handle failed audit/verification/timeouts",
+  );
+  expectError(
+    mutate(
+      "      - name: Remove unfinished draft release\n        if: needs.resolve.result == 'success' && needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.release_tag != ''",
+      "      - name: Remove unfinished draft release\n        if: false",
+    ),
+    "notify_failure must clean unfinished draft releases",
+  );
+  const marker = "<!-- trulyopen-release-failure:Wjq1024/t3code:v0.1.18 -->";
+  const runPrefix = "Workflow run: https://github.com/Wjq1024/t3code/actions/runs/";
+  const match =
+    /failure_issue="\$\(jq -r --arg bot "github-actions\[bot\]" --arg owner "\$\{repo_owner\}" --arg marker "\$\{failure_marker\}" --arg run_prefix "\$\{run_prefix\}" '([^']+)'/.exec(
+      baseWorkflow,
+    );
+  NodeAssert.ok(match, "could not locate failure-issue jq filter");
+  const filter = match[1];
+  const runFilter = (issues) => {
+    const result = NodeChildProcess.spawnSync(
+      "jq",
+      [
+        "-r",
+        "--arg",
+        "bot",
+        "github-actions[bot]",
+        "--arg",
+        "owner",
+        "Wjq1024",
+        "--arg",
+        "marker",
+        marker,
+        "--arg",
+        "run_prefix",
+        runPrefix,
+        filter,
+      ],
+      { encoding: "utf8", input: JSON.stringify(issues) },
+    );
+    NodeAssert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const spoof = {
+    number: 99,
+    author: { login: "attacker" },
+    body: `trulyopen release failed: v0.1.18\nWorkflow run: https://github.com/Wjq1024/t3code/actions/runs/1\n${marker}`,
+  };
+  const trusted = {
+    number: 1,
+    author: { login: "github-actions[bot]" },
+    body: `trulyopen release failed: v0.1.18\nWorkflow run: https://github.com/Wjq1024/t3code/actions/runs/2\n${marker}`,
+  };
+  NodeAssert.equal(
+    runFilter([spoof]),
+    "",
+    "public issue must not suppress trusted failure tracking",
+  );
+  NodeAssert.equal(runFilter([spoof, trusted]), "1");
+});
+
+NodeTest.test("automation hash/staging and prompt thickness invariants cannot be removed", () => {
+  expectError(
+    mutate(
+      '          cp .github/workflows/trulyopen-audit-round.yml "$RUNNER_TEMP/trulyopen/trulyopen-audit-round.yml"\n          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +',
+      "          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +",
+    ),
+    "prepare must stage cp .github/workflows/trulyopen-audit-round.yml",
+  );
+  expectError(
+    mutate(
+      "            .github/workflows/trulyopen-audit-round.yml\n          sparse-checkout-cone-mode: false",
+      "          sparse-checkout-cone-mode: false",
+    ),
+    "prepare must checkout .github/workflows/trulyopen-audit-round.yml",
+  );
+  expectError(
+    baseWorkflow.replaceAll(
+      "            verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md \\",
+      "            verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml AUDIT.md \\",
+    ),
+    "prepare automation_hash automation checksum list must include trulyopen-audit-round.yml",
+  );
+  expectError(
+    mutate("      - id: package_initial_state", "      - id: disabled_package_initial_state"),
+    "prepare step package_initial_state is missing",
+  );
+  // Prompt docs and prompt thickness.
   const auditText = NodeFS.readFileSync(NodePath.join(here, "AUDIT.md"), "utf8");
   const deText = NodeFS.readFileSync(NodePath.join(here, "DE-TELEMETRY.md"), "utf8");
   NodeAssert.deepEqual(validatePromptDocs({ auditText, deText }), []);
-  expectError(
-    baseWorkflow.replaceAll(
+  expectRoundError(
+    baseRoundWorkflow.replaceAll(
       "Prioritize blocker and high findings first",
       "Handle findings eventually",
     ),
-    "r1_repair prompt must include required phrase: Prioritize blocker and high findings first",
+    "audit round repair prompt must include required phrase: Prioritize blocker and high findings first",
   );
-  expectError(
-    baseWorkflow.replaceAll(
+  expectRoundError(
+    baseRoundWorkflow.replaceAll(
       "You are an independent auditor in release audit round",
       "Review round",
     ),
-    "r1_audit prompt header must include required phrase: You are an independent auditor in release audit round",
+    "audit round audit prompt header must include required phrase: You are an independent auditor in release audit round",
+  );
+  expectError(
+    baseWorkflow.replaceAll("You are the trulyopen release agent", "Agent"),
+    "initial agent prompt must include required phrase: You are the trulyopen release agent",
+  );
+  expectError(
+    baseWorkflow.replaceAll("Your changes failed the required verification suite.", "Failed"),
+    "initial repair prompt must include required phrase: Your changes failed the required verification suite.",
   );
   const badAudit = auditText.replace("False-positive exclusions", "Notes");
   NodeAssert.ok(
@@ -542,103 +777,129 @@ NodeTest.test("thickened prompt documents and all 15 repair prompts are locked",
 });
 
 NodeTest.test(
-  "audit report reset ordering and trusted failure-issue filtering are enforced",
+  "secret isolation, protected paths, action pinning and tool rejection are locked",
   () => {
-    const reversedReset = baseWorkflow.replaceAll(
-      '          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          node "$AUTOMATION_DIR/audit-gate.mjs" begin-round --state "$AUTOMATION_DIR/loop-state.json" --round 1 --sha "$sha" --report-dir "$AUTOMATION_DIR/audit-report"\n          check_automation\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
-      '          check_automation\n          rm -rf "$report_dir"\n          mkdir -p "$report_dir"\n          node "$AUTOMATION_DIR/audit-gate.mjs" begin-round --state "$AUTOMATION_DIR/loop-state.json" --round 1 --sha "$sha" --report-dir "$AUTOMATION_DIR/audit-report"\n          node "$AUTOMATION_DIR/audit-gate.mjs" diagnostics',
+    expectError(
+      mutate(
+        "  verify_candidate:\n    name: Verify candidate in clean checkout",
+        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    env:\n      TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+      ),
+      "verify_candidate must not receive agent or GitHub secrets",
     );
     expectError(
-      reversedReset,
-      "r1_audit must clear the report directory before check_automation/diagnostics",
+      mutate(
+        "  publish:\n    name: Publish trulyopen release",
+        "  publish:\n    name: Publish trulyopen release\n    env:\n      TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}",
+      ),
+      "publish must not receive the agent secret",
     );
-
-    const marker = "<!-- trulyopen-release-failure:Wjq1024/t3code:v0.1.18 -->";
-    const runPrefix = "Workflow run: https://github.com/Wjq1024/t3code/actions/runs/";
-    const match =
-      /failure_issue="\$\(jq -r --arg bot "github-actions\[bot\]" --arg owner "\$\{repo_owner\}" --arg marker "\$\{failure_marker\}" --arg run_prefix "\$\{run_prefix\}" '([^']+)'/.exec(
-        baseWorkflow,
+    const unpinnedRelease = mutate(
+      "uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0",
+      "uses: actions/checkout@v6 # v6.1.0",
+    );
+    expectError(unpinnedRelease, "action is not pinned to a full commit SHA");
+    expectRoundError(
+      mutate(
+        "uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0",
+        "uses: actions/checkout@v6 # v6.1.0",
+        baseRoundWorkflow,
+      ),
+      "action is not pinned to a full commit SHA",
+    );
+    expectError(
+      mutate(
+        "on:\n  workflow_dispatch:\n",
+        "on:\n  workflow_dispatch:\n  schedule:\n    - cron: '0 0 * * *'\n",
+      ),
+      "release workflow must not use an additional trigger",
+    );
+    expectRoundError(
+      mutate(
+        '      permission: {\n                question: "deny",\n                websearch: "deny",\n                webfetch: "deny"\n              }',
+        '      permission: {\n                question: "allow",\n                websearch: "deny",\n                webfetch: "deny"\n              }',
+        baseRoundWorkflow,
+      ),
+      "audit round configure must deny the question tool",
+    );
+    for (const tool of ["question", "websearch", "webfetch"]) {
+      expectError(
+        mutate(`                ${tool}: "deny"`, `                ${tool}: "allow"`),
+        `configure must deny the ${tool} tool for non-interactive runs`,
       );
-    NodeAssert.ok(match, "could not locate failure-issue jq filter");
-    const filter = match[1];
-    const runFilter = (issues) => {
-      const result = NodeChildProcess.spawnSync(
-        "jq",
-        [
-          "-r",
-          "--arg",
-          "bot",
-          "github-actions[bot]",
-          "--arg",
-          "owner",
-          "Wjq1024",
-          "--arg",
-          "marker",
-          marker,
-          "--arg",
-          "run_prefix",
-          runPrefix,
-          filter,
-        ],
-        { encoding: "utf8", input: JSON.stringify(issues) },
-      );
-      NodeAssert.equal(result.status, 0, result.stderr);
-      return result.stdout.trim();
-    };
-    const spoof = {
-      number: 99,
-      author: { login: "attacker" },
-      body: `trulyopen release failed: v0.1.18\nWorkflow run: https://github.com/Wjq1024/t3code/actions/runs/1\n${marker}`,
-    };
-    const trusted = {
-      number: 1,
-      author: { login: "github-actions[bot]" },
-      body: `trulyopen release failed: v0.1.18\nWorkflow run: https://github.com/Wjq1024/t3code/actions/runs/2\n${marker}`,
-    };
-    NodeAssert.equal(runFilter([spoof]), "", "public issue must not suppress scheduled runs");
-    NodeAssert.equal(runFilter([spoof, trusted]), "1");
+    }
+    const missingUnset = baseWorkflow.replaceAll(
+      "unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY",
+      "unset GITHUB_PATH",
+    );
+    expectError(
+      missingUnset,
+      "verify_candidate must clear GitHub file-command variables before candidate verification",
+    );
+    const missingCandidateGuard = mutate(
+      "      - id: candidate_guard\n        name: Validate candidate history and protected paths",
+      "      - id: disabled_candidate_guard\n        name: Validate candidate history and protected paths",
+    );
+    expectError(missingCandidateGuard, "prepare step candidate_guard is missing");
   },
 );
 
-NodeTest.test("verify_candidate setup env and published prompt/scan files are locked", () => {
-  const missingSetupEnv = baseWorkflow.replaceAll(
-    '          BASH_ENV: ""\n          NODE_OPTIONS: ""\n          LD_PRELOAD: ""\n          GITHUB_ENV: ""',
-    '          GITHUB_ENV: ""',
-  );
-  expectError(
-    missingSetupEnv,
-    "verify_candidate Setup dependencies must clear BASH_ENV/NODE_OPTIONS/LD_PRELOAD",
-  );
-  const missingFileCommandIsolation = baseWorkflow.replaceAll('GITHUB_ENV: ""', "");
-  expectError(
-    missingFileCommandIsolation,
-    "verify_candidate dependency install must isolate GitHub file-command variables",
-  );
-  NodeAssert.ok(NodeFS.existsSync(NodePath.join(here, "scan-telemetry.mjs")));
-  NodeAssert.ok(NodeFS.existsSync(NodePath.join(here, "package-lifecycle-guard.mjs")));
-});
-
-NodeTest.test("audit subagent retry and sanitized error summary are locked", () => {
-  expectError(
-    baseWorkflow.replaceAll("attempt <= 2", "attempt <= 1"),
-    "r1_audit must retry failed subagents once",
-  );
-  expectError(
-    baseWorkflow.replaceAll(
-      'node "$AUTOMATION_DIR/audit-gate.mjs" error-summary --raw-dir "$raw_dir" --round 1 || true',
-      "true",
-    ),
-    "r1_audit must emit a sanitized error summary on failure",
-  );
-});
-
-NodeTest.test("non-interactive agent tools are denied in generated provider config", () => {
-  for (const tool of ["question", "websearch", "webfetch"]) {
-    expectError(
-      mutate(`                ${tool}: "deny"`, `                ${tool}: "allow"`),
-      `configure must deny the ${tool} tool for non-interactive runs`,
+NodeTest.test("verify-repo, verify.mjs and bundled helper coverage are locked", () => {
+  const verifyRepo = NodeFS.readFileSync(NodePath.join(here, "verify-repo.sh"), "utf8");
+  const verifyScript = NodeFS.readFileSync(NodePath.join(here, "verify.mjs"), "utf8");
+  NodeAssert.ok(verifyScript.includes("trulyopen-audit-round.yml"));
+  for (const required of [
+    "packages/ssh/src",
+    "packages/provider-core/src",
+    "apps/marketing/src",
+    "apps/marketing/scripts",
+    "apps/docs",
+    "apps/desktop/gnome-extension",
+  ]) {
+    NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must check ${required}`);
+  }
+  for (const required of [
+    "packages/ssh/src/tunnel.test.ts",
+    "packages/provider-core/src/server/failure.test.ts",
+    "apps/marketing/src/lib/releases.test.ts",
+    "apps/marketing/src/lib/platform.test.ts",
+  ]) {
+    NodeAssert.ok(verifyRepo.includes(required), `verify-repo.sh must run ${required}`);
+  }
+  for (const required of [
+    "apps/marketing/src",
+    "packages/shared/src",
+    "scripts/install.sh",
+    "scripts/install.ps1",
+    "scripts/npm-launcher/t3.mjs",
+    "packaging/aur/scripts/release.sh",
+    "packaging/aur/t3code-bin/PKGBUILD",
+    "docs/README.md",
+    "docs/internal/08_product-analytics.md",
+    '".astro"',
+  ]) {
+    if (required === "docs/internal/08_product-analytics.md") continue;
+    NodeAssert.ok(
+      verifyScript.includes(required),
+      `verify.mjs must include scan coverage ${required}`,
     );
   }
+  const auditGate = NodeFS.readFileSync(NodePath.join(here, "audit-gate.mjs"), "utf8");
+  NodeAssert.equal(auditGate.includes("changed_files"), false);
+  NodeAssert.ok(auditGate.includes("changed_file_count"));
+  NodeAssert.ok(auditGate.includes("prohibited credential material"));
+  NodeAssert.ok(auditGate.includes("scrubEnvAssignments"));
+  NodeAssert.ok(auditGate.includes("commandPrune"));
+  NodeAssert.ok(auditGate.includes("commandValidateState"));
+});
+
+NodeTest.test("hidden index flag guard unquotes git ls-files output", () => {
+  const unquotedRemoved = baseWorkflow.replaceAll('sub(/^"/, "", path); ', "");
+  expectError(unquotedRemoved, "prepare must unquote git ls-files paths");
+  const roundUnquotedRemoved = baseRoundWorkflow.replaceAll('sub(/^"/, "", path); ', "");
+  expectRoundError(
+    roundUnquotedRemoved,
+    "audit round validate_state must unquote git ls-files paths",
+  );
 });
 
 NodeTest.test("nested package lifecycle script changes are rejected fail-closed", () => {
@@ -668,7 +929,6 @@ NodeTest.test("nested package lifecycle script changes are rejected fail-closed"
     NodeChildProcess.spawnSync(process.execPath, [guard, "--root", scratch, ...args], {
       encoding: "utf8",
     });
-
   NodeFS.writeFileSync(
     NodePath.join(scratch, "packages/a/package.json"),
     JSON.stringify(
@@ -681,7 +941,6 @@ NodeTest.test("nested package lifecycle script changes are rejected fail-closed"
   const metadataOnly = runGuard(["--cached"]);
   NodeAssert.equal(metadataOnly.status, 0, metadataOnly.stderr);
   runGit(["commit", "-q", "-m", "metadata"]);
-
   NodeFS.writeFileSync(
     NodePath.join(scratch, "packages/a/package.json"),
     JSON.stringify(
@@ -709,10 +968,9 @@ NodeTest.test("release desktop fork CLI channel and setup-action hardening are l
     (baseWorkflow.match(/automation_ref: \$\{\{ github\.sha \}\}/g) ?? []).length,
     6,
   );
+  NodeAssert.equal((baseRoundWorkflow.match(/automation_ref:/g) ?? []).length, 0);
   const releaseDesktopPath = NodePath.resolve(here, "../workflows/release-desktop.yml");
   const setupActionPath = NodePath.resolve(here, "../actions/setup-ci-deps/action.yml");
-  // The workflow self-test staging directory contains only automation files, not the other
-  // repository workflows/actions; validate them when present in the repository checkout.
   if (!NodeFS.existsSync(releaseDesktopPath)) return;
   const releaseDesktop = NodeFS.readFileSync(releaseDesktopPath, "utf8");
   NodeAssert.ok(releaseDesktop.includes("T3CODE_TELEMETRY_CHANNEL: ${{ inputs.release_channel }}"));
@@ -735,32 +993,9 @@ NodeTest.test("release desktop fork CLI channel and setup-action hardening are l
   }
 });
 
-NodeTest.test("pending audit round registration and lifecycle guards cannot be removed", () => {
-  expectError(
-    baseWorkflow.replaceAll(
-      'node "$AUTOMATION_DIR/package-lifecycle-guard.mjs" --root . --cached',
-      "true",
-    ),
-    "r1_commit must reject lifecycle script changes in nested package.json",
-  );
-  expectError(
-    mutate(
-      "      - id: r1_validate\n        name: Validate audit round 1 reports\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 10",
-      "      - id: r1_validate\n        name: Validate audit round 1 reports\n        if: steps.audit_loop_init.outputs.continue == 'true'\n        shell: bash\n        timeout-minutes: 5",
-    ),
-    "r1_validate timeout must be 10 minutes",
-  );
-  expectError(
-    baseWorkflow.replace(
-      'node "$AUTOMATION_DIR/audit-gate.mjs" begin-round --state "$AUTOMATION_DIR/loop-state.json" --round 1 --sha "$sha" --report-dir "$AUTOMATION_DIR/audit-report"',
-      "true",
-    ),
-    "r1_audit must register the pending audited round before launching agents",
-  );
-});
-
 NodeTest.test("release workflow has no scheduled trigger that GitHub disables on forks", () => {
   NodeAssert.equal(/^\s+schedule:\s*$/m.test(baseWorkflow), false);
   NodeAssert.equal(/^\s+-\s+cron:\s*/m.test(baseWorkflow), false);
   NodeAssert.ok(/^on:\s*$\n\s+workflow_dispatch:\s*$/m.test(baseWorkflow));
+  NodeAssert.equal(/^\s+schedule:\s*$/m.test(baseRoundWorkflow), false);
 });

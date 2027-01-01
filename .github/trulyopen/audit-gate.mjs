@@ -473,6 +473,161 @@ const buildSummaryMarkdown = (reportsInput, round, sha, repairSummary) => {
   return `${lines.join("\n")}\n`;
 };
 
+const commandValidateState = (args) => {
+  const stateFile = requiredArg(args, "state");
+  const metadataFile = requiredArg(args, "metadata");
+  const expectedRound = Number(requiredArg(args, "expected-round"));
+  const expectedHead = requiredArg(args, "expected-head");
+  const target = Number(requiredArg(args, "target"));
+  const max = Number(requiredArg(args, "max"));
+  const automationSha = requiredArg(args, "automation-sha");
+  const automationRuntime = requiredArg(args, "automation-runtime");
+  const upstreamTag = requiredArg(args, "upstream-tag");
+  const upstreamBaseSha = requiredArg(args, "upstream-base-sha");
+  const initialSha = requiredArg(args, "initial-sha");
+  if (!Number.isInteger(expectedRound) || expectedRound < 0 || expectedRound > MAX_AUDIT_ROUNDS) {
+    throw new Error("invalid --expected-round");
+  }
+  if (!Number.isInteger(target) || target < MIN_AUDIT_ROUNDS || target > MAX_TARGET_ROUNDS) {
+    throw new Error("invalid --target");
+  }
+  if (!Number.isInteger(max) || max < target || max > MAX_AUDIT_ROUNDS) {
+    throw new Error("invalid --max");
+  }
+  for (const [label, value] of [
+    ["expected-head", expectedHead],
+    ["upstream-base-sha", upstreamBaseSha],
+    ["initial-sha", initialSha],
+  ]) {
+    if (!SHA_RE.test(value)) throw new Error(`invalid --${label}`);
+  }
+  for (const [label, value] of [
+    ["automation-sha", automationSha],
+    ["automation-runtime", automationRuntime],
+  ]) {
+    if (!/^[0-9a-f]{64}$/.test(value)) throw new Error(`invalid --${label}`);
+  }
+  const state = readState(stateFile);
+  if (!state) throw new Error("audit loop state is missing");
+  validatePruneState(state);
+  if (state.target !== target || state.max !== max) {
+    throw new Error("audit loop state target/max does not match the workflow inputs");
+  }
+  if (state.rounds_completed !== expectedRound) {
+    throw new Error("audit loop state round does not match the expected previous round");
+  }
+  if (state.pending_round !== undefined && state.pending_round !== null) {
+    throw new Error("audit loop state has a pending round");
+  }
+  if (state.history.length !== expectedRound) {
+    throw new Error("audit loop state history length is inconsistent");
+  }
+  const metadata = readPrunedJson(metadataFile, "metadata.json");
+  assertExactKeys(
+    metadata,
+    [
+      "audited_sha",
+      "automation_runtime",
+      "automation_sha",
+      "head_sha",
+      "initial_candidate_sha",
+      "max",
+      "round",
+      "target",
+      "upstream_base_sha",
+      "upstream_tag",
+    ],
+    "metadata.json",
+  );
+  if (!Number.isInteger(metadata.round) || metadata.round !== expectedRound) {
+    throw new Error("metadata.json round does not match the expected previous round");
+  }
+  if (metadata.target !== target || metadata.max !== max) {
+    throw new Error("metadata.json target/max does not match the workflow inputs");
+  }
+  if (metadata.upstream_tag !== upstreamTag) {
+    throw new Error("metadata.json upstream_tag mismatch");
+  }
+  if (
+    metadata.upstream_base_sha !== upstreamBaseSha ||
+    metadata.initial_candidate_sha !== initialSha
+  ) {
+    throw new Error("metadata.json upstream base or initial candidate mismatch");
+  }
+  if (
+    metadata.automation_sha !== automationSha ||
+    metadata.automation_runtime !== automationRuntime
+  ) {
+    throw new Error("metadata.json automation hashes mismatch");
+  }
+  if (!SHA_RE.test(metadata.head_sha) || !SHA_RE.test(metadata.audited_sha)) {
+    throw new Error("metadata.json SHA fields are invalid");
+  }
+  if (metadata.head_sha !== expectedHead) {
+    throw new Error("metadata.json head SHA does not match the previous round output");
+  }
+  if (expectedRound === 0) {
+    if (expectedHead !== initialSha) {
+      throw new Error("initial audited head does not match the initial candidate");
+    }
+    if (
+      state.rounds_completed !== 0 ||
+      state.last_head_sha !== null ||
+      state.last_audited_sha !== null ||
+      state.clean_round !== null ||
+      state.clean_sha !== null ||
+      state.last_round_clean !== false ||
+      state.passed !== false ||
+      state.stopped !== false ||
+      metadata.head_sha !== initialSha ||
+      metadata.audited_sha !== initialSha
+    ) {
+      throw new Error("initial round state or metadata is inconsistent");
+    }
+    return;
+  }
+  const last = state.history[state.history.length - 1];
+  if (!last || last.round !== expectedRound) {
+    throw new Error("audit loop state history is missing the expected round");
+  }
+  if (
+    state.last_head_sha !== last.head_sha ||
+    state.last_audited_sha !== last.audited_sha ||
+    state.last_head_sha !== expectedHead ||
+    metadata.head_sha !== state.last_head_sha ||
+    metadata.audited_sha !== state.last_audited_sha ||
+    last.head_sha !== metadata.head_sha ||
+    last.audited_sha !== metadata.audited_sha
+  ) {
+    throw new Error("metadata.json does not match the recorded state history");
+  }
+  const lastClean = last.issues_found === false;
+  const expectedPassed = lastClean && expectedRound >= target;
+  const expectedStopped = expectedPassed || (!lastClean && expectedRound >= max);
+  if (expectedRound > max) {
+    throw new Error("audit loop state exceeds the configured maximum rounds");
+  }
+  if (lastClean) {
+    if (
+      state.clean_round !== expectedRound ||
+      state.clean_sha !== last.head_sha ||
+      state.last_round_clean !== true ||
+      state.passed !== expectedPassed ||
+      state.stopped !== expectedStopped
+    ) {
+      throw new Error("audit loop state clean run fields are inconsistent");
+    }
+  } else if (
+    state.clean_round !== null ||
+    state.clean_sha !== null ||
+    state.last_round_clean !== false ||
+    state.passed !== false ||
+    state.stopped !== expectedStopped
+  ) {
+    throw new Error("audit loop state finding run fields are inconsistent");
+  }
+};
+
 const commandInitState = (args) => {
   const stateFile = requiredArg(args, "state");
   const target = Number(requiredArg(args, "target"));
@@ -1112,17 +1267,48 @@ const validatePruneState = (state) => {
   ) {
     throw new Error("audit loop state rounds/history is inconsistent");
   }
+  const allowedHistoryKeys = new Set([
+    "round",
+    "audited_sha",
+    "head_sha",
+    "issues_found",
+    "committed_sha",
+    "clean_sha",
+    "repair_summary",
+  ]);
   state.history.forEach((entry, index) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       throw new Error(`audit loop state history[${index}] is invalid`);
     }
-    if (entry.round !== index + 1)
+    if (Object.keys(entry).some((key) => !allowedHistoryKeys.has(key))) {
+      throw new Error(`audit loop state history[${index}] contains unsupported fields`);
+    }
+    if (entry.round !== index + 1) {
       throw new Error(`audit loop state history[${index}].round is invalid`);
+    }
     if (!SHA_RE.test(entry.audited_sha) || !SHA_RE.test(entry.head_sha)) {
       throw new Error(`audit loop state history[${index}] has an invalid SHA`);
     }
     if (typeof entry.issues_found !== "boolean") {
       throw new Error(`audit loop state history[${index}].issues_found is invalid`);
+    }
+    if (index > 0 && entry.audited_sha !== state.history[index - 1].head_sha) {
+      throw new Error(`audit loop state history[${index}] does not start from the previous head`);
+    }
+    if (entry.issues_found) {
+      if (
+        entry.head_sha === entry.audited_sha ||
+        entry.committed_sha !== entry.head_sha ||
+        entry.clean_sha !== null
+      ) {
+        throw new Error(`audit loop state history[${index}] has inconsistent repair fields`);
+      }
+    } else if (
+      entry.head_sha !== entry.audited_sha ||
+      entry.committed_sha !== null ||
+      entry.clean_sha !== entry.head_sha
+    ) {
+      throw new Error(`audit loop state history[${index}] has inconsistent clean fields`);
     }
   });
   if (state.pending_round !== undefined && state.pending_round !== null) {
@@ -1391,6 +1577,9 @@ const commandPrune = (args) => {
   pruneWalk(dir, "");
   if (!state) {
     if (kept.length > 0) throw new Error("audit loop state is missing");
+    if (args["fail-on-removed"] === "true" && removed.length > 0) {
+      throw new Error("audit report directory contains non-allowlisted files or symlinks");
+    }
     return removed.length;
   }
   const canonicalStateJson = `${JSON.stringify(state, null, 2)}\n`;
@@ -1540,6 +1729,9 @@ const commandPrune = (args) => {
       throw new Error(`round-${round}/diagnostics.json is missing`);
     }
   }
+  if (args["fail-on-removed"] === "true" && removed.length > 0) {
+    throw new Error("audit report directory contains non-allowlisted files or symlinks");
+  }
   return removed.length;
 };
 
@@ -1637,6 +1829,9 @@ const main = () => {
   switch (command) {
     case "init-state":
       commandInitState(args);
+      break;
+    case "validate-state":
+      commandValidateState(args);
       break;
     case "begin-round":
       commandBeginRound(args);

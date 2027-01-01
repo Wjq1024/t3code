@@ -1203,3 +1203,201 @@ NodeTest.test("pending rounds are registered before audit and must match record-
   const cleanup = runCli(["begin-round", "--state", stateFile, "--round", "2", "--sha", SHA_A]);
   NodeAssert.notEqual(cleanup.status, 0);
 });
+
+NodeTest.test(
+  "validate-state enforces round zero and per-round metadata, automation hashes and state consistency",
+  () => {
+    const scratch = makeTemp();
+    const automationSha = "1".repeat(64);
+    const automationRuntime = "2".repeat(64);
+    const baseArgs = ({
+      stateFile,
+      metadataFile,
+      expectedRound,
+      expectedHead,
+      target = 5,
+      max = 10,
+      sSha = automationSha,
+      rSha = automationRuntime,
+      upstreamTag = "v0.1.18",
+      upstreamBaseSha = SHA_A,
+      initialSha = SHA_B,
+    }) => [
+      "validate-state",
+      "--state",
+      stateFile,
+      "--metadata",
+      metadataFile,
+      "--expected-round",
+      String(expectedRound),
+      "--expected-head",
+      expectedHead,
+      "--target",
+      String(target),
+      "--max",
+      String(max),
+      "--automation-sha",
+      sSha,
+      "--automation-runtime",
+      rSha,
+      "--upstream-tag",
+      upstreamTag,
+      "--upstream-base-sha",
+      upstreamBaseSha,
+      "--initial-sha",
+      initialSha,
+    ];
+    const metadata = (round, headSha, auditedSha) => ({
+      round,
+      target: 5,
+      max: 10,
+      upstream_tag: "v0.1.18",
+      upstream_base_sha: SHA_A,
+      initial_candidate_sha: SHA_B,
+      head_sha: headSha,
+      audited_sha: auditedSha,
+      automation_sha: automationSha,
+      automation_runtime: automationRuntime,
+    });
+
+    // Round zero is the initial candidate state; metadata head/audited must agree.
+    const initialPath = NodePath.join(scratch, "state-0.json");
+    const initialMeta = NodePath.join(scratch, "metadata-0.json");
+    writeJson(initialPath, initialState(5, 10));
+    writeJson(initialMeta, metadata(0, SHA_B, SHA_B));
+    const initialResult = runCli(
+      baseArgs({
+        stateFile: initialPath,
+        metadataFile: initialMeta,
+        expectedRound: 0,
+        expectedHead: SHA_B,
+      }),
+    );
+    NodeAssert.equal(initialResult.status, 0, initialResult.stderr);
+    writeJson(initialMeta, metadata(0, SHA_B, SHA_A));
+    NodeAssert.notEqual(
+      runCli(
+        baseArgs({
+          stateFile: initialPath,
+          metadataFile: initialMeta,
+          expectedRound: 0,
+          expectedHead: SHA_B,
+        }),
+      ).status,
+      0,
+    );
+
+    // A clean round 1 state is valid and tampering fails closed.
+    const roundStatePath = NodePath.join(scratch, "state-1.json");
+    const roundMeta = NodePath.join(scratch, "metadata-1.json");
+    const state = recordRound(initialState(5, 10), {
+      target: 5,
+      max: 10,
+      round: 1,
+      auditedSha: SHA_B,
+      head: SHA_B,
+      issuesFound: false,
+    }).state;
+    writeJson(roundStatePath, state);
+    writeJson(roundMeta, metadata(1, SHA_B, SHA_B));
+    const valid = runCli(
+      baseArgs({
+        stateFile: roundStatePath,
+        metadataFile: roundMeta,
+        expectedRound: 1,
+        expectedHead: SHA_B,
+      }),
+    );
+    NodeAssert.equal(valid.status, 0, valid.stderr);
+    NodeAssert.notEqual(
+      runCli(
+        baseArgs({
+          stateFile: roundStatePath,
+          metadataFile: roundMeta,
+          expectedRound: 1,
+          expectedHead: SHA_B,
+          sSha: "3".repeat(64),
+        }),
+      ).status,
+      0,
+    );
+    writeJson(roundMeta, metadata(1, SHA_B, SHA_C));
+    NodeAssert.notEqual(
+      runCli(
+        baseArgs({
+          stateFile: roundStatePath,
+          metadataFile: roundMeta,
+          expectedRound: 1,
+          expectedHead: SHA_B,
+        }),
+      ).status,
+      0,
+    );
+    writeJson(roundMeta, metadata(1, SHA_B, SHA_B));
+    const forgedState = { ...state, passed: true, stopped: true };
+    writeJson(roundStatePath, forgedState);
+    NodeAssert.notEqual(
+      runCli(
+        baseArgs({
+          stateFile: roundStatePath,
+          metadataFile: roundMeta,
+          expectedRound: 1,
+          expectedHead: SHA_B,
+        }),
+      ).status,
+      0,
+    );
+    const extraHistory = {
+      ...state,
+      history: [{ ...state.history[0], unexpected: true }],
+    };
+    writeJson(roundStatePath, extraHistory);
+    NodeAssert.notEqual(
+      runCli(
+        baseArgs({
+          stateFile: roundStatePath,
+          metadataFile: roundMeta,
+          expectedRound: 1,
+          expectedHead: SHA_B,
+        }),
+      ).status,
+      0,
+    );
+  },
+);
+
+NodeTest.test(
+  "prune fail-on-removed rejects unexpected files instead of silently accepting them",
+  () => {
+    const scratch = makeTemp();
+    const reportDir = NodePath.join(scratch, "audit-report");
+    const stateFile = NodePath.join(scratch, "loop-state.json");
+    NodeFS.mkdirSync(reportDir, { recursive: true });
+    writeJson(stateFile, initialState(5, 10));
+    NodeFS.writeFileSync(NodePath.join(reportDir, "extra.txt"), "unexpected");
+    NodeAssert.equal(runCli(["prune", "--dir", reportDir, "--state", stateFile]).status, 0);
+    NodeFS.writeFileSync(NodePath.join(reportDir, "extra.txt"), "unexpected");
+    const strict = runCli([
+      "prune",
+      "--dir",
+      reportDir,
+      "--state",
+      stateFile,
+      "--fail-on-removed",
+      "true",
+    ]);
+    NodeAssert.notEqual(strict.status, 0);
+    NodeAssert.match(strict.stderr, /non-allowlisted files or symlinks/);
+    NodeFS.rmSync(NodePath.join(reportDir, "extra.txt"), { force: true });
+    const clean = runCli([
+      "prune",
+      "--dir",
+      reportDir,
+      "--state",
+      stateFile,
+      "--fail-on-removed",
+      "true",
+    ]);
+    NodeAssert.equal(clean.status, 0, clean.stderr);
+  },
+);

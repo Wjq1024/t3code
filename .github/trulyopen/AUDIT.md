@@ -97,7 +97,7 @@ report/credential sanitization. Report real security findings without exaggerati
 
 ### C — Release automation security and correctness
 
-Review `.github/workflows/trulyopen-release.yml`, `.github/workflows/release-desktop.yml`, helper
+Review `.github/workflows/trulyopen-release.yml`, `.github/workflows/trulyopen-audit-round.yml`, `.github/workflows/release-desktop.yml`, helper
 scripts, workflow inputs, and automation docs. Check permissions and least privilege, secret
 isolation (only controlled agent/audit/repair/preflight steps receive the model API key),
 action SHA pins, concurrency, timeouts and job budget, audit-loop round/report/final-SHA state

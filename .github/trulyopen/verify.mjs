@@ -1142,10 +1142,20 @@ const workflowPath = [
   NodePath.join(scriptDir, "trulyopen-release.yml"),
   NodePath.resolve(root, ".github/workflows/trulyopen-release.yml"),
 ].find((candidate) => NodeFS.existsSync(candidate));
-if (!workflowPath) {
-  fail("audit-workflow", "could not locate .github/workflows/trulyopen-release.yml");
+const roundWorkflowPath = [
+  NodePath.join(scriptDir, "trulyopen-audit-round.yml"),
+  NodePath.resolve(root, ".github/workflows/trulyopen-audit-round.yml"),
+].find((candidate) => NodeFS.existsSync(candidate));
+if (!workflowPath || !roundWorkflowPath) {
+  fail(
+    "audit-workflow",
+    "could not locate .github/workflows/trulyopen-release.yml and trulyopen-audit-round.yml",
+  );
 } else {
-  const workflowErrors = validateWorkflowText(NodeFS.readFileSync(workflowPath, "utf8"));
+  const workflowErrors = validateWorkflowText(
+    NodeFS.readFileSync(workflowPath, "utf8"),
+    NodeFS.readFileSync(roundWorkflowPath, "utf8"),
+  );
   for (const error of workflowErrors) fail("audit-workflow", error);
   const promptErrors = validatePromptDocs({
     auditText: NodeFS.readFileSync(NodePath.join(scriptDir, "AUDIT.md"), "utf8"),
