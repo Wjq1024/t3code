@@ -758,3 +758,9 @@ NodeTest.test("pending audit round registration and lifecycle guards cannot be r
     "r1_audit must register the pending audited round before launching agents",
   );
 });
+
+NodeTest.test("release workflow has no scheduled trigger that GitHub disables on forks", () => {
+  NodeAssert.equal(/^\s+schedule:\s*$/m.test(baseWorkflow), false);
+  NodeAssert.equal(/^\s+-\s+cron:\s*/m.test(baseWorkflow), false);
+  NodeAssert.ok(/^on:\s*$\n\s+workflow_dispatch:\s*$/m.test(baseWorkflow));
+});

@@ -3,8 +3,9 @@
 This directory and `.github/workflows/trulyopen-release.yml` implement the fork's automatic
 release pipeline:
 
-1. Every two hours (and on manual `workflow_dispatch`), the workflow asks GitHub for the latest
-   stable release of `pingdotgg/t3code` (`vX.Y.Z`, excluding nightly/preview prereleases).
+1. On manual `workflow_dispatch` (or a workflow dispatched by an external scheduler), the
+   workflow asks GitHub for the latest stable release of `pingdotgg/t3code` (`vX.Y.Z`, excluding
+   nightly/preview prereleases).
 2. If `vX.Y.Z` does not exist in this fork yet, a GitHub Actions job checks out the upstream
    release tag and runs an OpenCode agent against `.github/trulyopen/DE-TELEMETRY.md` (or checks
    out a previously generated `trulyopen` commit / `source_ref`; the independent audit rounds still
@@ -87,8 +88,7 @@ jobs fetch source and release assets without credentials.
 
 ## Manual runs
 
-- **Normal auto run:** do nothing; wait for the schedule, or dispatch with default inputs
-  (`audit_rounds: "5"`).
+- **Normal run:** dispatch the workflow with default inputs (`audit_rounds: "5"`).
 - **Raise the number of independent audit rounds:** dispatch with `audit_rounds: "6"`…`"10"`
   (values below 5 are rejected; default 5). Extra rounds still run automatically if the last
   required round finds real issues.
@@ -117,11 +117,11 @@ exposing secrets or raw logs.
 
 ## Notes
 
-- Forked public repositories have scheduled workflows disabled by default. Enable the
-  `TrulyOpen release` workflow once under the **Actions** tab. GitHub also disables scheduled
-  workflows after 60 days without repository activity; each release publishes a release and
-  pushes a branch, which keeps the repository active, but re-enable the workflow if it ever
-  stops on inactivity.
+- The workflow intentionally declares only `workflow_dispatch` (no `schedule` trigger): GitHub
+  disables scheduled workflows on forked public repositories by default and has also disabled
+  fork workflows whose files keep a `schedule` trigger shortly after they are enabled, which
+  interrupts long release runs. Trigger it from an external scheduler with the REST dispatch API
+  or from the **Actions** tab; keep the `TrulyOpen release` workflow enabled there.
 - Release naming stays compatible: the published Git tag is `vX.Y.Z` (for example `v0.1.18`)
   and the release title is `T3 Code X.Y.Z (trulyopen)`; it is intentionally not renamed to
   `vX.Y.Z-trulyopen`, because built-in CLI/server version discovery, update URLs and install

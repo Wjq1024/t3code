@@ -4,8 +4,6 @@ name: TrulyOpen release
 # outbound reporting with an agent, verifies the result, builds the Windows/macOS/Linux desktop
 # apps and CLI archives, and publishes them as vX.Y.Z (title marks trulyopen) in this fork.
 on:
-  schedule:
-    - cron: "23 */2 * * *"
   workflow_dispatch:
     inputs:
       upstream_tag:
