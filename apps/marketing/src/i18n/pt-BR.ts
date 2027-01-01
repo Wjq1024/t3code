@@ -29,8 +29,6 @@ export const ptBR: Messages = {
     downloadForMac: "Baixar para macOS",
     downloadForWindows: "Baixar para Windows",
     downloadForLinux: "Baixar para Linux",
-    downloadForIos: "Baixar para iOS",
-    downloadForAndroid: "Baixar para Android",
     desktop: "Computador",
     heroSource: "Roube nosso código",
     appOfTheYear: "App do ano",
@@ -42,13 +40,15 @@ export const ptBR: Messages = {
     googleSignIn: "Login com Google",
     browserSignIn: "Login no navegador",
     phoneAlt: "T3 Code em um celular com threads de agentes de três máquinas",
-    phonesTitle: ["Nosso app ganha prêmios,", "os deles ainda carregam"],
+    phonesTitle: ["Seus agentes sempre por perto,", "em qualquer dispositivo"],
     phoneCaptions: {
       threads: "Todos os agentes e máquinas em uma só caixa de entrada.",
       thread: "Fale com o agente, não com o notebook.",
       review: "Leia cada linha antes de publicar.",
-      terminal: "Um terminal de verdade no seu bolso.",
+      terminal: "Um terminal de verdade, onde você estiver.",
     },
+    phoneNote:
+      "As capturas mostram o app móvel upstream. Este fork não publica builds móveis; os apps upstream da App Store e do Google Play mantêm a telemetria upstream.",
     liveActivityAlt: "Atividade ao Vivo na Tela Bloqueada: 3 agentes ativos, 2 precisam de atenção",
     relayTitle: ["Use todos os seus agentes e", "todos os seus computadores juntos"],
     relayPrompt: "Gostei da sua proposta. Peça para {astra} revisar e {neon} construir no {mac}",
@@ -82,7 +82,7 @@ export const ptBR: Messages = {
     intelNote: "Tem um Mac com Intel? {link}.",
     intelLink: "Baixe a versão x64",
     linuxNote:
-      "Para atualizar pelo aplicativo, instale o pacote .deb ou execute o AppImage diretamente. Cópias extraídas não podem se atualizar sozinhas.",
+      "As atualizações automáticas do desktop estão desativadas neste fork. Baixe um arquivo .deb ou AppImage mais recente na página de GitHub Releases do fork e atualize manualmente.",
     mobile: "Mobile",
     iphoneIpad: "iPhone e iPad",
     mobileStoreWarning:

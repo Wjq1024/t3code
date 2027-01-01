@@ -1,5 +1,7 @@
 # Mobile notifications
 
+> This page describes the upstream iOS and Android mobile apps. This fork publishes no mobile app builds, and upstream mobile apps retain upstream telemetry.
+
 Get push alerts, Live Activities, and home-screen widgets on iOS and Android when agents finish, fail, or need your approval or input.
 
 ## Prerequisites

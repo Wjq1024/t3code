@@ -1,6 +1,6 @@
 # Install T3 Code
 
-T3 Code runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install T3 Code on the machine where your agents will run first.
+T3 Code runs coding agents on your computer (or server) and lets you control them from the desktop app, local web app, or an upstream mobile app. This fork publishes no mobile app builds. Install T3 Code on the machine where your agents will run first.
 
 ## Requirements
 
@@ -50,7 +50,7 @@ Download the latest trulyopen build from [Releases](https://github.com/Wjq1024/t
 
 - **macOS and Windows**: Download the `.dmg` / `.zip` or `.exe` from the fork Releases page. Fork builds are unsigned.
 - **Ubuntu and Debian**: Install the `.deb` package from the fork Releases page.
-- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T3-Code-*.AppImage && ./T3-Code-*.AppImage`). Extracted copies cannot update themselves; point your shortcut at the original AppImage or install the `.deb`.
+- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T3-Code-*.AppImage && ./T3-Code-*.AppImage`). Desktop auto-updates are disabled in this fork, so download a newer build from the fork [Releases](https://github.com/Wjq1024/t3code/releases) and replace your copy or install the `.deb` manually.
 
 ### The `t3` command
 
@@ -71,7 +71,7 @@ This fork does not publish its own mobile app builds. The upstream App Store and
 
 ## Providers
 
-Open **Settings → Providers**, select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**. The mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add provider** adds another account or provider to the environments you choose. If Codex, Claude or Antigravity is missing on an environment, you can install it there as you sign in. The same page updates a provider that is behind, or shows the command to run when T3 Code can't update that installation.
+Open **Settings → Providers**, select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**. The upstream mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add provider** adds another account or provider to the environments you choose. If Codex, Claude or Antigravity is missing on an environment, you can install it there as you sign in. The same page updates a provider that is behind, or shows the command to run when T3 Code can't update that installation.
 
 | Provider           | Install and authenticate                                                                                                                | Guide                                     |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |

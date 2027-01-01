@@ -10,7 +10,7 @@ Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Ki
 
 - **Bring your own subscription**: Use Claude, Codex, and every other agent you already have installed in one place.
 - **Remote-first**: Run `t3 up` on any box and drive it from anywhere.
-- **Native mobile app**: Approve steps, review PRs, and steer threads from iOS and Android.
+- **Remote phone control**: Approve steps, review PRs, and steer threads from iOS and Android. This fork publishes no mobile app builds; the upstream iOS and Android apps retain upstream telemetry.
 - **Open source (MIT)**: Fork the source code under your own branding if you ever want something different.
 
 ## Can I use T3 Code with my Claude Code subscription?
@@ -73,7 +73,7 @@ Enable automatic cleanup in **Settings → Worktrees → Cleanup**, or run **Del
 
 ## Is there voice input?
 
-Yes—on-device speech on iOS, Android, and macOS 26+ desktop, or via a paired environment on web/desktop/mobile. See [Voice input](./voice-input.md).
+Yes. On-device speech works on upstream iOS and Android builds and on macOS 26+ desktop, or via a paired environment on web, desktop, and upstream mobile apps. See [Voice input](./voice-input.md).
 
 ## Does it work on Windows, Mac, and Linux?
 

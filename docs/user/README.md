@@ -9,7 +9,7 @@ Welcome to T3 Code. This guide explains how T3 Code works, what you need before 
 
 ## How T3 Code works
 
-T3 Code is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast, unified interface across **desktop**, **web** (the local or self-hosted app), and **mobile** (iOS and Android).
+T3 Code is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast, unified interface across **desktop**, **web** (the local or self-hosted app), and **mobile** (upstream iOS and Android apps only; this fork publishes no mobile builds and upstream mobile apps retain upstream telemetry).
 
 The upstream hosted web app at `app.t3.codes` is a separate upstream deployment that retains upstream telemetry. To use the telemetry-free fork, open the local web app served by the fork or self-host it.
 
@@ -45,7 +45,7 @@ The upstream hosted web app at `app.t3.codes` is a separate upstream deployment 
 
 ### Getting started
 
-- [Install T3 Code](./install.md) — Desktop app, `t3` CLI, mobile app, WSL, and provider setup.
+- [Install T3 Code](./install.md): Desktop app, `t3` CLI, upstream mobile app warning, WSL, and provider setup.
 - [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
 - [FAQ](./faq.md) — Common questions on pricing, subscriptions, privacy, limits, and troubleshooting.
 - [Threads from older T3 Code versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.
@@ -102,6 +102,8 @@ The upstream hosted web app at `app.t3.codes` is a separate upstream deployment 
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
 
 ### Remote, mobile & integrations
+
+The mobile feature pages below describe the upstream iOS and Android apps. This fork publishes no mobile app builds, and upstream mobile apps retain upstream telemetry; connect from a phone with the local web app or an upstream mobile build you accept.
 
 - [Remote access](./remote-access.md) — T3 Connect, LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
 - [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) — Diagnosing tunnel, port 7844, DNS, clock, and account errors.

@@ -29,8 +29,6 @@ export const es: Messages = {
     downloadForMac: "Descargar para macOS",
     downloadForWindows: "Descargar para Windows",
     downloadForLinux: "Descargar para Linux",
-    downloadForIos: "Descargar para iOS",
-    downloadForAndroid: "Descargar para Android",
     desktop: "Escritorio",
     heroSource: "Roba nuestro código",
     appOfTheYear: "App del año",
@@ -41,13 +39,15 @@ export const es: Messages = {
     googleSignIn: "Inicio de sesión con Google",
     browserSignIn: "Inicio de sesión en el navegador",
     phoneAlt: "T3 Code en un teléfono con hilos de agentes de tres máquinas",
-    phonesTitle: ["Nuestra app gana premios,", "las suyas siguen cargando"],
+    phonesTitle: ["Tus agentes siempre a mano,", "desde cualquier dispositivo"],
     phoneCaptions: {
       threads: "Todos los agentes y máquinas en una sola bandeja.",
       thread: "Habla con el agente, no con el portátil.",
       review: "Lee cada línea antes de publicarla.",
-      terminal: "Una terminal de verdad en tu bolsillo.",
+      terminal: "Una terminal de verdad, estés donde estés.",
     },
+    phoneNote:
+      "Las capturas muestran la app móvil upstream. Este fork no publica compilaciones móviles; las apps upstream de App Store y Google Play conservan la telemetría upstream.",
     liveActivityAlt:
       "Actividad en vivo en la pantalla de bloqueo: 3 agentes activos, 2 necesitan atención",
     relayTitle: ["Usa todos tus agentes y", "todos tus equipos juntos"],
@@ -82,7 +82,7 @@ export const es: Messages = {
     intelNote: "¿Tienes un Mac con Intel? {link}.",
     intelLink: "Descarga la versión x64",
     linuxNote:
-      "Para actualizar desde la aplicación, instala el paquete .deb o ejecuta la AppImage directamente. Las copias extraídas no pueden actualizarse solas.",
+      "Las actualizaciones automáticas de escritorio están desactivadas en este fork. Descarga un .deb o AppImage más reciente desde la página de GitHub Releases del fork y actualiza manualmente.",
     mobile: "Móvil",
     iphoneIpad: "iPhone y iPad",
     mobileStoreWarning:

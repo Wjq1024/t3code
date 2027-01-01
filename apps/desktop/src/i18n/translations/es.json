@@ -104,7 +104,7 @@
   "5fc83e63e028cfed": "Vista previa del navegador",
   "9a977b37cce7d9ea": "Llave de acceso sin nombre",
   "8cfcc2b2943aae3e": "Elige una llave de acceso",
-  "1cf3eda3c00343a1": "Si extrajiste una AppImage, cambia el acceso directo para que abra la AppImage original o instala el paquete .deb en Ubuntu o Debian. Si usaste un gestor de paquetes, actualiza desde él.",
+  "aff86258a9d3e4dc": "Las actualizaciones automáticas de escritorio están desactivadas en este fork. Descarga una versión más reciente de la página de GitHub Releases del fork e instálala manualmente.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estable",
   "401d077e95c45668": "¡Estás al día!",
@@ -112,6 +112,7 @@
   "bc180ba81f137d59": "Actualización disponible",
   "a26766a65f6111e3": "Hay una nueva versión de T3 Code disponible.",
   "e63b9fa18a099b0c": ["T3 Code ", ["version"], " está disponible."],
+  "1a8dbeab41de024e": "Esta copia no puede instalar actualizaciones. Descarga una versión más reciente de la página de GitHub Releases del fork e instálala manualmente.",
   "ea99dc48faea2f7d": ["Estás usando T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Descargar",
   "e821adbeb7085e2f": "Más tarde",
@@ -193,6 +194,5 @@
   "a99041bf11de0677": "Configuración de escritorio",
   "4188ef53a7b02ef1": "Imágenes",
   "c38ec1ad5100c82e": "Se requiere una actualización manual",
-  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
   "9836bb67559ddebc": "Abrir descargas"
 }

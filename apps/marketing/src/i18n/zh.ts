@@ -29,8 +29,6 @@ export const zh: Messages = {
     downloadForMac: "下载 macOS 版",
     downloadForWindows: "下载 Windows 版",
     downloadForLinux: "下载 Linux 版",
-    downloadForIos: "下载 iOS 版",
-    downloadForAndroid: "下载 Android 版",
     desktop: "桌面版",
     heroSource: "来偷我们的代码",
     appOfTheYear: "年度应用",
@@ -41,13 +39,15 @@ export const zh: Messages = {
     googleSignIn: "Google 登录",
     browserSignIn: "浏览器登录",
     phoneAlt: "手机上的 T3 Code，列出三台机器上的智能体线程",
-    phonesTitle: ["我们的手机应用在拿奖，", "他们的还在加载"],
+    phonesTitle: ["随时随地远程控制", "你的智能体"],
     phoneCaptions: {
       threads: "所有智能体和机器，一个收件箱。",
       thread: "直接跟智能体对话，不用守着电脑。",
       review: "发布前逐行审查。",
-      terminal: "口袋里的真终端。",
+      terminal: "无论在哪，都是真终端。",
     },
+    phoneNote:
+      "截图展示的是上游移动应用。此分支不发布移动应用构建；App Store 和 Google Play 中的上游应用仍保留上游遥测。",
     liveActivityAlt: "锁屏实时活动：3 个智能体运行中，2 个需要处理",
     relayTitle: ["让你所有的智能体", "和所有的电脑一起工作"],
     relayPrompt: "你的方案不错。让 {astra} 审一下，再让 {neon} 在 {mac} 上做出来",
@@ -78,7 +78,7 @@ export const zh: Messages = {
     intelNote: "使用 Intel 芯片的 Mac？{link}。",
     intelLink: "下载 x64 版本",
     linuxNote:
-      "如需在应用内更新，请安装 .deb 软件包或直接运行 AppImage。解压后的副本无法自行更新。",
+      "此分支已禁用桌面自动更新。请从该分支的 GitHub Releases 页面下载较新的 .deb 或 AppImage 文件，并手动更新。",
     mobile: "移动端",
     iphoneIpad: "iPhone 和 iPad",
     mobileStoreWarning:

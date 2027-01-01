@@ -29,8 +29,6 @@ export const de: Messages = {
     downloadForMac: "Für macOS herunterladen",
     downloadForWindows: "Für Windows herunterladen",
     downloadForLinux: "Für Linux herunterladen",
-    downloadForIos: "Für iOS herunterladen",
-    downloadForAndroid: "Für Android herunterladen",
     desktop: "Desktop",
     heroSource: "Klau unseren Code",
     appOfTheYear: "App des Jahres",
@@ -42,13 +40,15 @@ export const de: Messages = {
     googleSignIn: "Google-Anmeldung",
     browserSignIn: "Anmeldung im Browser",
     phoneAlt: "T3 Code auf einem Handy mit Agenten-Threads von drei Rechnern",
-    phonesTitle: ["Unsere App gewinnt Preise,", "ihre laden noch"],
+    phonesTitle: ["Deine Agenten immer erreichbar,", "auf jedem Gerät"],
     phoneCaptions: {
       threads: "Alle Agenten, alle Rechner, ein Posteingang.",
       thread: "Sprich mit dem Agenten, nicht mit dem Laptop.",
       review: "Lies jede Zeile, bevor sie rausgeht.",
-      terminal: "Ein echtes Terminal für die Hosentasche.",
+      terminal: "Ein echtes Terminal, wo immer du bist.",
     },
+    phoneNote:
+      "Die Screenshots zeigen die Upstream-App für Mobilgeräte. Dieser Fork veröffentlicht keine mobilen Builds; die Upstream-Apps im App Store und bei Google Play behalten die Upstream-Telemetrie.",
     liveActivityAlt: "Live-Aktivität auf dem Sperrbildschirm: 3 aktive Agenten, 2 brauchen dich",
     relayTitle: ["Nutze alle deine Agenten und", "alle deine Rechner zusammen"],
     relayPrompt:
@@ -83,7 +83,7 @@ export const de: Messages = {
     intelNote: "Mac mit Intel-Chip? {link}.",
     intelLink: "Lade den x64-Build herunter",
     linuxNote:
-      "Für Updates in der App installiere das .deb-Paket oder starte die AppImage-Datei direkt. Entpackte Kopien können sich nicht selbst aktualisieren.",
+      "Desktop-Auto-Updates sind in diesem Fork deaktiviert. Lade ein neueres .deb- oder AppImage-Paket von der GitHub-Releases-Seite des Forks herunter und aktualisiere manuell.",
     mobile: "Mobil",
     iphoneIpad: "iPhone & iPad",
     mobileStoreWarning:

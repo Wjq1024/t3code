@@ -29,8 +29,6 @@ export const sv: Messages = {
     downloadForMac: "Ladda ned för macOS",
     downloadForWindows: "Ladda ned för Windows",
     downloadForLinux: "Ladda ned för Linux",
-    downloadForIos: "Ladda ned för iOS",
-    downloadForAndroid: "Ladda ned för Android",
     desktop: "Dator",
     heroSource: "Sno koden",
     appOfTheYear: "Årets app",
@@ -41,13 +39,15 @@ export const sv: Messages = {
     googleSignIn: "Inloggning med Google",
     browserSignIn: "Inloggning i webbläsaren",
     phoneAlt: "T3 Code på en mobil med agenttrådar från tre datorer",
-    phonesTitle: ["Vår app vinner priser,", "deras laddar fortfarande"],
+    phonesTitle: ["Dina agenter alltid nära,", "på vilken enhet som helst"],
     phoneCaptions: {
       threads: "Alla agenter och datorer i en inkorg.",
       thread: "Prata med agenten, inte med datorn.",
       review: "Läs varje rad innan den släpps.",
-      terminal: "En riktig terminal i fickan.",
+      terminal: "En riktig terminal, var du än är.",
     },
+    phoneNote:
+      "Skärmbilderna visar upstream-mobilappen. Denna fork publicerar inga mobila byggen; upstream-apparna i App Store och Google Play behåller upstream-telemetri.",
     liveActivityAlt: "Liveaktivitet på låsskärmen: 3 aktiva agenter, 2 behöver dig",
     relayTitle: ["Använd alla dina agenter och", "alla dina datorer tillsammans"],
     relayPrompt: "Jag gillar ditt förslag. Låt {astra} granska det och {neon} bygga det på {mac}",
@@ -81,7 +81,7 @@ export const sv: Messages = {
     intelNote: "Har du en Mac med Intel? {link}.",
     intelLink: "Ladda ned x64-bygget",
     linuxNote:
-      "Installera .deb-paketet eller kör AppImage-filen direkt för att få uppdateringar i appen. Uppackade kopior kan inte uppdatera sig själva.",
+      "Automatiska skrivbordsuppdateringar är inaktiverade i denna fork. Ladda ned en nyare .deb- eller AppImage-fil från forkens GitHub Releases-sida och uppdatera manuellt.",
     mobile: "Mobil",
     iphoneIpad: "iPhone & iPad",
     mobileStoreWarning:

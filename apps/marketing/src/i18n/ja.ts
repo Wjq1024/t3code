@@ -29,8 +29,6 @@ export const ja: Messages = {
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
     downloadForLinux: "Linux 版をダウンロード",
-    downloadForIos: "iOS 版をダウンロード",
-    downloadForAndroid: "Android 版をダウンロード",
     desktop: "デスクトップ",
     heroSource: "コードを盗もう",
     appOfTheYear: "今年のベストアプリ",
@@ -42,13 +40,15 @@ export const ja: Messages = {
     googleSignIn: "Google でサインイン",
     browserSignIn: "ブラウザでサインイン",
     phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T3 Code",
-    phonesTitle: ["うちのアプリは賞を獲得。", "よそのはまだ読み込み中"],
+    phonesTitle: ["エージェントをどこからでも", "リモート操作"],
     phoneCaptions: {
       threads: "すべてのエージェントとマシンを、ひとつの受信箱に。",
       thread: "話す相手はノート PC ではなくエージェント。",
       review: "出荷前に、すべての行を確認。",
-      terminal: "本物のターミナルをポケットに。",
+      terminal: "どこにいても本物のターミナル。",
     },
+    phoneNote:
+      "スクリーンショットはアップストリームのモバイルアプリです。このフォークはモバイルビルドを公開しておらず、App Store と Google Play のアップストリームアプリはアップストリームのテレメトリーを保持します。",
     liveActivityAlt: "ロック画面のライブアクティビティ：稼働中のエージェント 3 件、要対応 2 件",
     relayTitle: ["すべてのエージェントと", "すべてのマシンを一緒に"],
     relayPrompt: "その案でいこう。{astra} にレビューさせて、{neon} に {mac} で作らせて",
@@ -82,7 +82,7 @@ export const ja: Messages = {
     intelNote: "Intel Mac をお使いですか？　{link}。",
     intelLink: "x64 版をダウンロード",
     linuxNote:
-      "アプリ内で更新するには、.deb をインストールするか、AppImage を直接実行してください。展開したコピーはアプリ内で更新できません。",
+      "このフォークではデスクトップの自動更新が無効です。フォークの GitHub Releases ページから新しい .deb または AppImage をダウンロードし、手動で更新してください。",
     mobile: "モバイル",
     iphoneIpad: "iPhone と iPad",
     mobileStoreWarning:

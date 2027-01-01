@@ -31,8 +31,6 @@ export const pl: Messages = {
     downloadForMac: "Pobierz na macOS",
     downloadForWindows: "Pobierz na Windows",
     downloadForLinux: "Pobierz na Linuksa",
-    downloadForIos: "Pobierz na iOS",
-    downloadForAndroid: "Pobierz na Androida",
     desktop: "Komputer",
     heroSource: "Ukradnij nasz kod",
     appOfTheYear: "Aplikacja roku",
@@ -43,13 +41,15 @@ export const pl: Messages = {
     googleSignIn: "Logowanie Google",
     browserSignIn: "Logowanie w przeglądarce",
     phoneAlt: "T3 Code na telefonie z wątkami agentów z trzech maszyn",
-    phonesTitle: ["Nasza apka zdobywa nagrody,", "ich wciąż się ładują"],
+    phonesTitle: ["Twoi agenci zawsze pod ręką,", "na każdym urządzeniu"],
     phoneCaptions: {
       threads: "Wszyscy agenci i maszyny w jednej skrzynce.",
       thread: "Rozmawiaj z agentem, nie z laptopem.",
       review: "Przeczytaj każdą linię, zanim ją wydasz.",
-      terminal: "Prawdziwy terminal w kieszeni.",
+      terminal: "Prawdziwy terminal, gdziekolwiek jesteś.",
     },
+    phoneNote:
+      "Zrzuty ekranu pokazują aplikację mobilną upstream. Ten fork nie publikuje kompilacji mobilnych; aplikacje upstream w App Store i Google Play zachowują telemetrię upstream.",
     liveActivityAlt: "Aktywność na żywo na ekranie blokady: 3 aktywnych agentów, 2 wymaga uwagi",
     relayTitle: ["Używaj wszystkich agentów i", "wszystkich komputerów razem"],
     relayPrompt:
@@ -84,7 +84,7 @@ export const pl: Messages = {
     intelNote: "Masz Maca z Intelem? {link}.",
     intelLink: "Pobierz wersję x64",
     linuxNote:
-      "Aby korzystać z aktualizacji w aplikacji, zainstaluj pakiet .deb lub uruchom plik AppImage bezpośrednio. Rozpakowane kopie nie mogą się same aktualizować.",
+      "Automatyczne aktualizacje wersji desktopowej są w tym forku wyłączone. Pobierz nowszy plik .deb lub AppImage ze strony GitHub Releases forka i zaktualizuj ręcznie.",
     mobile: "Mobile",
     iphoneIpad: "iPhone i iPad",
     mobileStoreWarning:

@@ -402,7 +402,7 @@ function getAutoUpdateDisabledReason(args: {
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
     return m(
       msg(
-        "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
+        "Desktop auto-updates are disabled in this fork. Download a newer build from the fork's GitHub Releases page and install it manually.",
       ),
     );
   }

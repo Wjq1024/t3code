@@ -29,8 +29,6 @@ export const en = {
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",
-    downloadForIos: "Download for iOS",
-    downloadForAndroid: "Download for Android",
     desktop: "Desktop",
     heroSource: "Steal our code",
     appOfTheYear: "App of the Year",
@@ -41,13 +39,15 @@ export const en = {
     googleSignIn: "Google sign-in",
     browserSignIn: "Browser sign-in",
     phoneAlt: "T3 Code on a phone, listing agent threads from three machines",
-    phonesTitle: ["Our mobile app wins awards,", "theirs are still loading"],
+    phonesTitle: ["Your agents, always within reach,", "from any device"],
     phoneCaptions: {
       threads: "Every agent, every machine, one inbox.",
       thread: "Talk to the agent, not the laptop.",
       review: "Read every line before it ships.",
-      terminal: "A real terminal, in your pocket.",
+      terminal: "A real terminal, wherever you are.",
     },
+    phoneNote:
+      "Screenshots show the upstream mobile app. This fork publishes no mobile builds; upstream App Store and Google Play apps retain upstream telemetry.",
     liveActivityAlt: "Lock Screen Live Activity: 3 active agents, 2 need attention",
     relayTitle: ["Use all your agents and", "all your computers together"],
     relayPrompt: "I like your proposal. Have {astra} review it and {neon} build it on {mac}",
@@ -78,7 +78,7 @@ export const en = {
     intelNote: "On an Intel Mac? {link}.",
     intelLink: "Download the x64 build",
     linuxNote:
-      "For in-app updates, install the .deb or run the AppImage directly. Extracted copies cannot update themselves.",
+      "Desktop auto-updates are disabled in this fork. Download a newer .deb or AppImage from the fork's GitHub Releases page and update manually.",
     mobile: "Mobile",
     iphoneIpad: "iPhone & iPad",
     mobileStoreWarning:

@@ -29,8 +29,6 @@ export const fr: Messages = {
     downloadForMac: "Télécharger pour macOS",
     downloadForWindows: "Télécharger pour Windows",
     downloadForLinux: "Télécharger pour Linux",
-    downloadForIos: "Télécharger pour iOS",
-    downloadForAndroid: "Télécharger pour Android",
     desktop: "Ordinateur",
     heroSource: "Volez notre code",
     appOfTheYear: "App de l'année",
@@ -42,13 +40,15 @@ export const fr: Messages = {
     googleSignIn: "Connexion Google",
     browserSignIn: "Connexion dans le navigateur",
     phoneAlt: "T3 Code sur un téléphone, avec les fils d'agents de trois machines",
-    phonesTitle: ["Notre app gagne des prix,", "les leurs chargent encore"],
+    phonesTitle: ["Vos agents toujours à portée,", "sur tous vos appareils"],
     phoneCaptions: {
       threads: "Tous les agents, toutes les machines, une seule boîte.",
       thread: "Parlez à l'agent, pas à l'ordinateur.",
       review: "Relisez chaque ligne avant qu'elle parte.",
-      terminal: "Un vrai terminal, dans votre poche.",
+      terminal: "Un vrai terminal, où que vous soyez.",
     },
+    phoneNote:
+      "Les captures montrent l'application mobile upstream. Ce fork ne publie aucune version mobile ; les applications upstream de l'App Store et de Google Play conservent la télémétrie upstream.",
     liveActivityAlt:
       "Activité en direct sur l'écran verrouillé : 3 agents actifs, 2 demandent votre attention",
     relayTitle: ["Utilisez tous vos agents et", "tous vos ordinateurs ensemble"],
@@ -84,7 +84,7 @@ export const fr: Messages = {
     intelNote: "Sur un Mac Intel ? {link}.",
     intelLink: "Téléchargez la version x64",
     linuxNote:
-      "Pour les mises à jour intégrées, installez le paquet .deb ou lancez directement l’AppImage. Les copies extraites ne peuvent pas se mettre à jour seules.",
+      "Les mises à jour automatiques de bureau sont désactivées dans ce fork. Téléchargez un fichier .deb ou AppImage plus récent depuis la page GitHub Releases du fork et mettez-le à jour manuellement.",
     mobile: "Mobile",
     iphoneIpad: "iPhone et iPad",
     mobileStoreWarning:

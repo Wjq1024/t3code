@@ -104,7 +104,7 @@
   "5fc83e63e028cfed": "Browservorschau",
   "9a977b37cce7d9ea": "Unbenannter Passkey",
   "8cfcc2b2943aae3e": "Passkey auswählen",
-  "1cf3eda3c00343a1": "Falls du ein AppImage entpackt hast, ändere das Ziel deiner Verknüpfung auf die ursprüngliche AppImage-Datei oder installiere unter Ubuntu oder Debian das .deb-Paket. Bei einer Installation über einen Paketmanager nutze diesen für Updates.",
+  "aff86258a9d3e4dc": "Desktop-Auto-Updates sind in diesem Fork deaktiviert. Lade einen neueren Build von der GitHub-Releases-Seite des Forks herunter und installiere ihn manuell.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du bist auf dem neuesten Stand!",
@@ -112,6 +112,7 @@
   "bc180ba81f137d59": "Update verfügbar",
   "a26766a65f6111e3": "Eine neue Version von T3 Code ist verfügbar.",
   "e63b9fa18a099b0c": ["T3 Code ", ["version"], " ist verfügbar."],
+  "1a8dbeab41de024e": "Diese Kopie kann keine Updates installieren. Lade einen neueren Build von der GitHub-Releases-Seite des Forks herunter und installiere ihn manuell.",
   "ea99dc48faea2f7d": ["Du verwendest T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Herunterladen",
   "e821adbeb7085e2f": "Später",
@@ -193,6 +194,5 @@
   "a99041bf11de0677": "Desktop-Konfiguration",
   "4188ef53a7b02ef1": "Bilder",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
-  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
   "9836bb67559ddebc": "Downloads öffnen"
 }

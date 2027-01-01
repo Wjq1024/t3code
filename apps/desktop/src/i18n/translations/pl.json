@@ -104,7 +104,7 @@
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
-  "1cf3eda3c00343a1": "Jeśli plik AppImage został rozpakowany, zmień cel skrótu na oryginalny plik AppImage lub zainstaluj pakiet .deb w Ubuntu lub Debianie. Jeśli do instalacji użyto menedżera pakietów, użyj go też do aktualizacji.",
+  "aff86258a9d3e4dc": "Automatyczne aktualizacje wersji desktopowej są w tym forku wyłączone. Pobierz nowszą wersję ze strony GitHub Releases forka i zainstaluj ją ręcznie.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
@@ -112,6 +112,7 @@
   "bc180ba81f137d59": "Dostępna aktualizacja",
   "a26766a65f6111e3": "Dostępna jest nowa wersja T3 Code.",
   "e63b9fa18a099b0c": ["Dostępny jest T3 Code ", ["version"], "."],
+  "1a8dbeab41de024e": "Ta kopia nie może instalować aktualizacji. Pobierz nowszą wersję ze strony GitHub Releases forka i zainstaluj ją ręcznie.",
   "ea99dc48faea2f7d": ["Korzystasz z T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Pobierz",
   "e821adbeb7085e2f": "Później",
@@ -193,6 +194,5 @@
   "a99041bf11de0677": "Konfiguracja pulpitu",
   "4188ef53a7b02ef1": "Obrazy",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
-  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
   "9836bb67559ddebc": "Otwórz stronę pobierania"
 }

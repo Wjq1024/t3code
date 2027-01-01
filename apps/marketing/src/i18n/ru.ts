@@ -29,8 +29,6 @@ export const ru: Messages = {
     downloadForMac: "Скачать для macOS",
     downloadForWindows: "Скачать для Windows",
     downloadForLinux: "Скачать для Linux",
-    downloadForIos: "Скачать для iOS",
-    downloadForAndroid: "Скачать для Android",
     desktop: "Компьютер",
     heroSource: "Украдите наш код",
     appOfTheYear: "Приложение года",
@@ -41,13 +39,15 @@ export const ru: Messages = {
     googleSignIn: "Вход через Google",
     browserSignIn: "Вход в браузере",
     phoneAlt: "T3 Code на телефоне: треды агентов с трёх машин",
-    phonesTitle: ["Наше приложение берёт награды,", "а их всё ещё загружается"],
+    phonesTitle: ["Ваши агенты всегда под рукой,", "с любого устройства"],
     phoneCaptions: {
       threads: "Все агенты и машины в одном списке.",
       thread: "Говорите с агентом, а не с ноутбуком.",
       review: "Прочитайте каждую строку до релиза.",
-      terminal: "Настоящий терминал в кармане.",
+      terminal: "Настоящий терминал, где бы вы ни были.",
     },
+    phoneNote:
+      "На скриншотах показано мобильное приложение upstream. Этот форк не публикует мобильные сборки; приложения upstream из App Store и Google Play сохраняют телеметрию upstream.",
     liveActivityAlt: "Live Activity на экране блокировки: 3 активных агента, 2 требуют внимания",
     relayTitle: ["Все ваши агенты и", "все ваши компьютеры вместе"],
     relayPrompt: "Мне нравится твой план. Пусть {astra} его проверит, а {neon} соберёт на {mac}",
@@ -78,7 +78,7 @@ export const ru: Messages = {
     intelNote: "Mac на Intel? {link}.",
     intelLink: "Скачайте сборку x64",
     linuxNote:
-      "Для обновления из приложения установите пакет .deb или запускайте файл AppImage напрямую. Распакованные копии не могут обновляться самостоятельно.",
+      "Автоматические обновления для настольной версии в этом форке отключены. Скачайте более новый файл .deb или AppImage со страницы GitHub Releases форка и обновите вручную.",
     mobile: "Мобильные приложения",
     iphoneIpad: "iPhone и iPad",
     mobileStoreWarning:

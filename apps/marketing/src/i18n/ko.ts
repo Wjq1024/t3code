@@ -30,8 +30,6 @@ export const ko: Messages = {
     downloadForMac: "macOS용 다운로드",
     downloadForWindows: "Windows용 다운로드",
     downloadForLinux: "Linux용 다운로드",
-    downloadForIos: "iOS용 다운로드",
-    downloadForAndroid: "Android용 다운로드",
     desktop: "데스크톱",
     heroSource: "코드 훔쳐 가기",
     appOfTheYear: "올해의 앱",
@@ -42,13 +40,15 @@ export const ko: Messages = {
     googleSignIn: "Google 로그인",
     browserSignIn: "브라우저 로그인",
     phoneAlt: "컴퓨터 세 대의 에이전트 스레드를 보여주는 휴대폰의 T3 Code",
-    phonesTitle: ["우리 앱은 상을 받고,", "남의 앱은 아직 로딩 중"],
+    phonesTitle: ["어디서든 에이전트를", "원격으로 제어하세요"],
     phoneCaptions: {
       threads: "모든 에이전트와 컴퓨터를 하나의 받은편지함에서.",
       thread: "노트북 말고 에이전트와 대화하세요.",
       review: "배포 전에 모든 줄을 확인하세요.",
-      terminal: "주머니 속 진짜 터미널.",
+      terminal: "어디서든 진짜 터미널.",
     },
+    phoneNote:
+      "스크린샷은 업스트림 모바일 앱입니다. 이 포크는 모바일 빌드를 게시하지 않으며, App Store 및 Google Play의 업스트림 앱은 업스트림 텔레메트리를 유지합니다.",
     liveActivityAlt: "잠금 화면 실시간 현황: 활성 에이전트 3개, 확인 필요 2개",
     relayTitle: ["모든 에이전트와", "모든 컴퓨터를 함께 쓰세요"],
     relayPrompt: "제안 좋네요. {astra}에게 검토를 맡기고 {neon}에게 {mac}에서 만들게 해주세요",
@@ -79,7 +79,7 @@ export const ko: Messages = {
     intelNote: "Intel Mac을 쓰시나요? {link}.",
     intelLink: "x64 빌드 다운로드",
     linuxNote:
-      "앱에서 업데이트하려면 .deb 패키지를 설치하거나 AppImage를 직접 실행하세요. 압축을 푼 복사본은 자체 업데이트가 불가능합니다.",
+      "이 포크에서는 데스크톱 자동 업데이트가 비활성화되어 있습니다. 포크의 GitHub Releases 페이지에서 최신 .deb 또는 AppImage를 다운로드해 수동으로 업데이트하세요.",
     mobile: "모바일",
     iphoneIpad: "iPhone & iPad",
     mobileStoreWarning:

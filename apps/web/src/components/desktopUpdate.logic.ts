@@ -112,7 +112,7 @@ export function getArm64IntelBuildWarningDescription(
 }
 
 export const manualUpdateGuidance = msg(
-  "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+  "This copy can’t install updates. Download a newer build from the fork's GitHub Releases page and install it manually.",
 );
 
 export function getDesktopUpdateButtonTooltip(

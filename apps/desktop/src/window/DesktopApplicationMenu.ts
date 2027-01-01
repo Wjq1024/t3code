@@ -126,7 +126,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message: m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
       detail: m(
         msg(
-          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+          "This copy can’t install updates. Download a newer build from the fork's GitHub Releases page and install it manually.",
         ),
       ),
       buttons: [m(msg("Open downloads")), m(msg("Later"))],
