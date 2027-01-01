@@ -3958,6 +3958,10 @@ jobs:
           }
           retarget_tag() {
             local tag="$1" sha="$2" actual askpass repo_dir
+            actual="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha' 2>/dev/null || true)"
+            if [[ "${actual}" == "${sha}" ]]; then
+              return 0
+            fi
             repo_dir="$RUNNER_TEMP/trulyopen-tag-push"
             rm -rf "$repo_dir"
             mkdir -p "$repo_dir"
