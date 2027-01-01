@@ -2078,6 +2078,12 @@ export function validateWorkflowText(text, roundText) {
     const finalizeCheckout = stepByName(finalizeAudit, "Checkout automation files");
     requireWorkflowCheckout(errors, "finalize_audit", finalizeCheckout);
     requireWorkflowStaging(errors, "finalize_audit", finalizeStage);
+    requirePattern(
+      errors,
+      "finalize_audit must preserve local setup action metadata for post-job cleanup",
+      finalizeStage,
+      /cp -R \.github\/actions\/setup-ci-deps "\$action_stage"[\s\S]{0,800}?mkdir -p \.github\/actions\/setup-ci-deps[\s\S]{0,400}?cp -R "\$action_stage\/\." \.github\/actions\/setup-ci-deps\//,
+    );
     const downloadState = stepByName(finalizeAudit, "Download per-round state artifacts");
     requirePattern(
       errors,

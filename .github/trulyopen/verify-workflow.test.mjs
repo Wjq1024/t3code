@@ -646,6 +646,13 @@ NodeTest.test(
     );
     expectError(
       mutate(
+        '          mkdir -p .github/actions/setup-ci-deps\n          cp -R "$action_stage/." .github/actions/setup-ci-deps/',
+        "          true",
+      ),
+      "finalize_audit must preserve local setup action metadata for post-job cleanup",
+    );
+    expectError(
+      mutate(
         '          diff -r "$report_dir" "$dir/audit-report/round-$n" >/dev/null',
         "          true",
       ),
