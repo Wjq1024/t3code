@@ -9821,7 +9821,6 @@
   "54519fa37a8ba2b2": "Notices for dependencies, assets, and optional tools used by T3 Code.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Latest",
   "80a5a5cada75eaa6": "Approvals, questions and failures. Finished turns stay quiet.",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",

@@ -413,15 +413,9 @@ function AboutVersionSection() {
                 <SelectValue>{channelSwitchLabel(selectedUpdateChannel, messages)}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
+                {/* This fork publishes stable releases only; never offer the Nightly track. */}
                 <SelectItem hideIndicator value="latest">
                   <T>Stable</T>
-                </SelectItem>
-                <SelectItem
-                  hideIndicator
-                  value="nightly"
-                  disabled={nightlyDeniedBy !== undefined && selectedUpdateChannel !== "nightly"}
-                >
-                  <T>Nightly</T>
                 </SelectItem>
               </SelectPopup>
             </Select>
@@ -445,11 +439,9 @@ function AboutVersionSection() {
                 <SelectValue>{HOSTED_APP_CHANNEL_LABEL}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
+                {/* This fork publishes stable releases only; never offer the Nightly channel. */}
                 <SelectItem hideIndicator value="latest">
                   <T>Latest</T>
-                </SelectItem>
-                <SelectItem hideIndicator value="nightly">
-                  <T>Nightly</T>
                 </SelectItem>
               </SelectPopup>
             </Select>

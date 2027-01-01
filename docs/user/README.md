@@ -1,5 +1,5 @@
 ---
-# Publishes this page at t3.codes/docs.
+# Publishes this page under /docs on the fork's documentation site.
 slug: index
 ---
 
