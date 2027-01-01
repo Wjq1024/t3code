@@ -764,6 +764,13 @@ NodeTest.test(
     );
     expectError(
       mutate(
+        'git -c credential.helper= -c core.hooksPath=/dev/null push "https://github.com/${GITHUB_REPOSITORY}.git" "${sha}:refs/tags/${tag}" --force',
+        "true",
+      ),
+      "publish must create release tags through authenticated git push with askpass",
+    );
+    expectError(
+      mutate(
         "      ref: ${{ needs.finalize_audit.outputs.source_sha }}",
         "      ref: ${{ needs.prepare.outputs.source_sha }}",
       ),

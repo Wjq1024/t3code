@@ -3947,17 +3947,44 @@ jobs:
           retry() {
             local attempt=1
             until "$@"; do
-              if (( attempt >= 3 )); then return 1; fi
+              if (( attempt >= 3 )); then
+                printf '::error::Command failed after 3 attempts: %s\n' "$*" >&2
+                return 1
+              fi
+              printf 'Command failed; retrying: %s\n' "$*" >&2
               sleep 5
               attempt=$((attempt + 1))
             done
           }
           retarget_tag() {
-            local tag="$1" sha="$2" actual
-            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
-              retry gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" >/dev/null
+            local tag="$1" sha="$2" actual askpass repo_dir
+            repo_dir="$RUNNER_TEMP/trulyopen-tag-push"
+            rm -rf "$repo_dir"
+            mkdir -p "$repo_dir"
+            askpass="$(mktemp "$RUNNER_TEMP/trulyopen-tag-askpass.XXXXXX")"
+            cat > "$askpass" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *sername*) printf '%s\n' x-access-token ;;
+            *) printf '%s\n' "$GH_TOKEN" ;;
+          esac
+          SH
+            chmod 700 "$askpass"
+            if ! (
+              cd "$repo_dir"
+              export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ASKPASS="$askpass"
+              git init -q .
+              git -c core.hooksPath=/dev/null remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+              if ! git -c credential.helper= -c core.hooksPath=/dev/null fetch --no-tags --depth=1 origin "+refs/heads/trulyopen:refs/remotes/origin/trulyopen" >/dev/null 2>&1 || ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+                git -c credential.helper= -c core.hooksPath=/dev/null fetch --no-tags --depth=1 origin "${sha}"
+              fi
+              git cat-file -e "${sha}^{commit}"
+              git -c credential.helper= -c core.hooksPath=/dev/null push "https://github.com/${GITHUB_REPOSITORY}.git" "${sha}:refs/tags/${tag}" --force
+            ); then
+              rm -f "$askpass"
+              return 1
             fi
-            retry gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${tag}" -f "sha=${sha}" >/dev/null
+            rm -f "$askpass"
             actual="$(retry gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha')"
             if [[ "${actual}" != "${sha}" ]]; then
               echo "::error::Tag ${tag} points at ${actual}, expected ${sha}."

@@ -2760,6 +2760,12 @@ export function validateWorkflowText(text, roundText) {
       publish,
       /grep -ralE '[^']*posthog\\\.com/,
     );
+    requirePattern(
+      errors,
+      "publish must create release tags through authenticated git push with askpass",
+      publish,
+      /retarget_tag\(\)[\s\S]{0,2200}?GIT_ASKPASS="\$askpass"[\s\S]{0,1600}?push "https:\/\/github\.com\/\$\{GITHUB_REPOSITORY\}\.git" "\$\{sha\}:refs\/tags\/\$\{tag\}" --force/,
+    );
     for (const marker of [
       "retarget_tag",
       "SHA256SUMS",
