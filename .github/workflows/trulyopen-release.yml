@@ -40,6 +40,11 @@ on:
         required: false
         default: "5"
         type: string
+      resume_run_id:
+        description: "Optional previous trulyopen-release run ID to resume from its highest validated state artifact."
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: trulyopen-release
@@ -73,6 +78,7 @@ jobs:
       reuse_sha: ${{ steps.resolve.outputs.reuse_sha }}
       audit_rounds: ${{ steps.resolve.outputs.audit_rounds }}
       audit_max_rounds: ${{ steps.resolve.outputs.audit_max_rounds }}
+      resume_run_id: ${{ steps.resolve.outputs.resume_run_id }}
     steps:
       - id: resolve
         name: Resolve release tag
@@ -85,11 +91,21 @@ jobs:
           SOURCE_REF_INPUT: ${{ inputs.source_ref }}
           FORCE_INPUT: ${{ inputs.force }}
           AUDIT_ROUNDS_INPUT: ${{ inputs.audit_rounds || '5' }}
+          RESUME_RUN_ID_INPUT: ${{ inputs.resume_run_id }}
         run: |
           set -euo pipefail
           echo "should_run=false" >> "$GITHUB_OUTPUT"
+          echo "resume_run_id=" >> "$GITHUB_OUTPUT"
           echo "skip_agent=${SKIP_AGENT_INPUT:-false}" >> "$GITHUB_OUTPUT"
           echo "reuse_sha=" >> "$GITHUB_OUTPUT"
+          resume_run_id="${RESUME_RUN_ID_INPUT:-}"
+          if [[ -n "$resume_run_id" ]]; then
+            if [[ ! "$resume_run_id" =~ ^[1-9][0-9]{0,19}$ ]]; then
+              echo "::error::resume_run_id must be a numeric GitHub Actions run ID."
+              exit 1
+            fi
+            echo "resume_run_id=${resume_run_id}" >> "$GITHUB_OUTPUT"
+          fi
           source_ref="${SOURCE_REF_INPUT:-trulyopen}"
           if [[ ! "$source_ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/@-]{0,127}$ ]]; then
             echo "::error::source_ref must be a branch, tag or commit id (got '$source_ref')."
@@ -184,7 +200,7 @@ jobs:
   prepare:
     name: Prepare trulyopen source
     needs: [resolve]
-    if: needs.resolve.outputs.should_run == 'true'
+    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.resume_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -1066,7 +1082,7 @@ jobs:
             --arg upstream_tag "$UPSTREAM_TAG" --arg upstream_base_sha "$UPSTREAM_BASE_SHA" \
             --arg initial_candidate_sha "$INITIAL_CANDIDATE_SHA" --arg head_sha "$INITIAL_CANDIDATE_SHA" --arg audited_sha "$INITIAL_CANDIDATE_SHA" \
             --arg automation_sha "$AUTOMATION_TREE" --arg automation_runtime "$EXPECTED_AUTOMATION_RUNTIME" \
-            '{round:$round,target:$target,max:$max,upstream_tag:$upstream_tag,upstream_base_sha:$upstream_base_sha,initial_candidate_sha:$initial_candidate_sha,head_sha:$head_sha,audited_sha:$audited_sha,automation_sha:$automation_sha,automation_runtime:$automation_runtime}' \
+            '{round:$round,target:$target,max:$max,upstream_tag:$upstream_tag,upstream_base_sha:$upstream_base_sha,initial_candidate_sha:$initial_candidate_sha,head_sha:$head_sha,audited_sha:$audited_sha,automation_sha:$automation_sha,automation_runtime:$automation_runtime,audit_status:"in_progress",release_eligible:false,exhausted:false,resume_run_id:"",resume_from_round:0}' \
             > "$STATE_OUT/metadata.json"
           if find "$STATE_OUT" -type l -print -quit | grep -q .; then
             echo "::error::Initial audit state contains a symlink."
@@ -1098,10 +1114,488 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  resume:
+    name: Restore resumed audit state
+    needs: [resolve]
+    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.resume_run_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      continue: ${{ steps.resume_validate.outputs.continue }}
+      initial_candidate_sha: ${{ steps.resume_validate.outputs.initial_candidate_sha }}
+      upstream_base_sha: ${{ steps.resume_validate.outputs.upstream_base_sha }}
+      automation_sha: ${{ steps.automation_hash.outputs.tree }}
+      automation_runtime: ${{ steps.automation_hash.outputs.runtime }}
+      resume_run_id: ${{ steps.resume_validate.outputs.resume_run_id }}
+      resume_from_round: ${{ steps.resume_validate.outputs.resume_from_round }}
+      resume_head_sha: ${{ steps.resume_validate.outputs.resume_head_sha }}
+      release_eligible: ${{ steps.resume_validate.outputs.release_eligible }}
+      audit_status: ${{ steps.resume_validate.outputs.audit_status }}
+      exhausted: ${{ steps.resume_validate.outputs.exhausted }}
+    steps:
+      - name: Checkout automation files
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            .github/trulyopen
+            .github/workflows/trulyopen-release.yml
+            .github/workflows/trulyopen-audit-round.yml
+            .github/actions/setup-ci-deps
+            package.json
+            pnpm-workspace.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Setup trusted toolchain
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      - id: toolchain
+        name: Capture trusted tool paths
+        shell: bash
+        env:
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+        run: |
+          set -euo pipefail
+          node_bin="$(command -v node)"
+          git_bin="$(command -v git)"
+          bash_bin="$(command -v bash)"
+          [[ -x "$node_bin" && -x "$git_bin" && -x "$bash_bin" ]]
+          trusted_path="$(dirname "$node_bin"):$(dirname "$git_bin"):$(dirname "$bash_bin"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          printf 'path=%s\n' "$trusted_path" >> "$GITHUB_OUTPUT"
+
+      - name: Stage automation files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trulyopen"
+          cp -R .github/trulyopen/. "$RUNNER_TEMP/trulyopen/"
+          cp .github/workflows/trulyopen-release.yml "$RUNNER_TEMP/trulyopen/trulyopen-release.yml"
+          cp .github/workflows/trulyopen-audit-round.yml "$RUNNER_TEMP/trulyopen/trulyopen-audit-round.yml"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - id: configure
+        name: Configure agent provider
+        shell: bash
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          XDG_CONFIG_HOME: ${{ runner.temp }}/trulyopen/agent-config
+          AGENT_PROTOCOL: ${{ vars.TRULYOPEN_AGENT_PROTOCOL || 'anthropic' }}
+          AGENT_VARIANT: ${{ inputs.variant || vars.TRULYOPEN_AGENT_VARIANT || '' }}
+          AGENT_BASE_URL: ${{ vars.TRULYOPEN_AGENT_BASE_URL }}
+          AGENT_MODEL: ${{ inputs.model || vars.TRULYOPEN_AGENT_MODEL }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "${AGENT_BASE_URL}" ]] || missing+=(vars.TRULYOPEN_AGENT_BASE_URL)
+          [[ -n "${AGENT_MODEL}" ]] || missing+=(vars.TRULYOPEN_AGENT_MODEL)
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing agent configuration: ${missing[*]}. See .github/trulyopen/README.md."
+            exit 1
+          fi
+          if [[ ! "${AGENT_BASE_URL}" =~ ^https://[^/@[:space:]]+(/[^[:space:]]*)?$ ]]; then
+            echo "::error::vars.TRULYOPEN_AGENT_BASE_URL must be an https URL without credentials."
+            exit 1
+          fi
+          if [[ ! "${AGENT_MODEL}" =~ ^[A-Za-z0-9._:/-]+$ ]]; then
+            echo "::error::TRULYOPEN_AGENT_MODEL contains unsupported characters."
+            exit 1
+          fi
+          case "${AGENT_PROTOCOL}" in
+            anthropic) agent_package="@opencode/ai/providers/anthropic-compatible" ;;
+            openai) agent_package="@opencode/ai/providers/openai-compatible" ;;
+            *)
+              echo "::error::vars.TRULYOPEN_AGENT_PROTOCOL must be 'anthropic' or 'openai' (got '${AGENT_PROTOCOL}')."
+              exit 1
+              ;;
+          esac
+          if [[ "${AGENT_PROTOCOL}" == "anthropic" && ! "${AGENT_BASE_URL%/}" =~ /v1$ ]]; then
+            echo "::error::Anthropic protocol BASE_URL must end with /v1 (OpenCode appends /messages)."
+            exit 1
+          fi
+          model_id="trulyopen/${AGENT_MODEL}"
+          case "${AGENT_VARIANT}" in
+            "") ;;
+            off|low|high|max)
+              if [[ "${AGENT_PROTOCOL}" != "anthropic" ]]; then
+                echo "::error::TRULYOPEN_AGENT_VARIANT is only supported with the anthropic protocol."
+                exit 1
+              fi
+              model_id="${model_id}#${AGENT_VARIANT}"
+              ;;
+            *)
+              echo "::error::TRULYOPEN_AGENT_VARIANT must be one of off, low, high or max (got '${AGENT_VARIANT}')."
+              exit 1
+              ;;
+          esac
+          config_dir="${XDG_CONFIG_HOME}/opencode"
+          rm -rf "${XDG_CONFIG_HOME}"
+          mkdir -p "${config_dir}"
+          jq -n \
+            --arg baseUrl "${AGENT_BASE_URL}" \
+            --arg model "${AGENT_MODEL}" \
+            --arg package "${agent_package}" \
+            --arg protocol "${AGENT_PROTOCOL}" \
+            '{
+              "$schema": "https://opencode.ai/config.json",
+              model: ("trulyopen/" + $model),
+              permission: {
+                question: "deny",
+                websearch: "deny",
+                webfetch: "deny"
+              },
+              providers: {
+                trulyopen: {
+                  name: "TrulyOpen Agent",
+                  env: ["TRULYOPEN_AGENT_API_KEY"],
+                  package: $package,
+                  settings: { baseURL: $baseUrl },
+                  models: {
+                    ($model): (
+                      (if $model == "deepseek-v4.1-flash-1214" then {
+                        name: "DeepSeek V4.1 Flash 1214",
+                        limit: { context: 1000000, output: 384000 },
+                        capabilities: {
+                          tools: true,
+                          input: ["text", "image"],
+                          output: ["text"],
+                          temperature: true,
+                          reasoning: { supported: true }
+                        }
+                      } else {
+                        name: $model,
+                        limit: { context: 200000, output: 32000 },
+                        capabilities: {
+                          tools: true,
+                          input: ["text", "image"],
+                          output: ["text"]
+                        }
+                      } end)
+                      + {
+                        variants: (if $protocol == "anthropic" then [
+                          { id: "off", body: { thinking: { type: "disabled" } } },
+                          { id: "low", body: { thinking: { type: "enabled" }, output_config: { effort: "low" } } },
+                          { id: "high", body: { thinking: { type: "enabled" }, output_config: { effort: "high" } } },
+                          { id: "max", body: { thinking: { type: "enabled" }, output_config: { effort: "max" } } }
+                        ] else [] end)
+                      }
+                    )
+                  }
+                }
+              }
+            }' > "${config_dir}/opencode.json"
+          printf 'model_id=%s\n' "$model_id" >> "$GITHUB_OUTPUT"
+          echo "Agent protocol: ${AGENT_PROTOCOL} (${agent_package}); model: ${AGENT_MODEL}; variant: ${AGENT_VARIANT:-default}"
+
+      - id: automation_hash
+        name: Record current automation checksums
+        shell: bash
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+        run: |
+          set -euo pipefail
+          files_tree="$(cd "$RUNNER_TEMP/trulyopen" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs | sha256sum | awk '{print $1}')"
+          [[ "$files_tree" =~ ^[0-9a-f]{64}$ ]]
+          config="$RUNNER_TEMP/trulyopen/agent-config/opencode/opencode.json"
+          [[ -f "$config" ]]
+          runtime_tree="$(cd "$RUNNER_TEMP/trulyopen" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs agent-config/opencode/opencode.json | sha256sum | awk '{print $1}')"
+          [[ "$runtime_tree" =~ ^[0-9a-f]{64}$ ]]
+          echo "tree=${files_tree}" >> "$GITHUB_OUTPUT"
+          echo "runtime=${runtime_tree}" >> "$GITHUB_OUTPUT"
+
+      - id: resume_source
+        name: Validate resume source run and artifacts
+        shell: bash
+        timeout-minutes: 10
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RESUME_RUN_ID: ${{ needs.resolve.outputs.resume_run_id }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          TARGET_ROUNDS: ${{ needs.resolve.outputs.audit_rounds }}
+          MAX_ROUNDS: ${{ needs.resolve.outputs.audit_max_rounds }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]] || fail "Invalid resume_run_id."
+          [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid upstream tag."
+          [[ "$RELEASE_TAG" == "$UPSTREAM_TAG" ]] || fail "Release tag does not match upstream tag."
+          [[ "$TARGET_ROUNDS" =~ ^(5|6|7|8|9|10)$ ]] || fail "Invalid target rounds."
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg path ".github/workflows/trulyopen-release.yml" '
+            (.path == $path) and
+            (((.head_repository.full_name // .repository.full_name // "") == $repo)) and
+            (.status == "completed")
+          ' <<< "$run_json" >/dev/null || fail "Resume source run is not a completed trulyopen-release workflow run in this repository."
+          artifacts_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}/artifacts?per_page=100" | jq -s '[.[].artifacts[]]')"
+          jq -e '
+            ([.[] | select(.name | test("^trulyopen-(state-after-round-.*|audit-report-round-.*|resume-history)$")) | .name]) as $names |
+            ($names | length) == ($names | unique | length)
+          ' <<< "$artifacts_json" >/dev/null || fail "Resume source run contains duplicate audit artifacts."
+          jq -e '
+            all(.[];
+              (.name as $name |
+                if ($name | test("^trulyopen-state-after-round-")) then
+                  ($name | test("^trulyopen-state-after-round-(0|[1-9]|1[0-5])$")) and (.expired == false)
+                elif ($name | test("^trulyopen-audit-report-round-")) then
+                  ($name | test("^trulyopen-audit-report-round-([1-9]|1[0-5])$")) and (.expired == false)
+                elif ($name == "trulyopen-resume-history") then
+                  (.expired == false)
+                else true end))
+          ' <<< "$artifacts_json" >/dev/null || fail "Resume source run has expired, malformed, or unsupported audit artifacts."
+          jq -e 'any(.[]; .name | test("^trulyopen-state-after-round-"))' <<< "$artifacts_json" >/dev/null || fail "Resume source run has no state artifacts."
+          echo "has_report_artifacts=$(jq -r 'any(.[]; .name | test("^trulyopen-audit-report-round-"))' <<< "$artifacts_json")" >> "$GITHUB_OUTPUT"
+          echo "has_resume_history=$(jq -r 'any(.[]; .name == "trulyopen-resume-history")' <<< "$artifacts_json")" >> "$GITHUB_OUTPUT"
+
+      - name: Download source run state artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: trulyopen-state-after-round-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/trulyopen/resume-source/state
+          run-id: ${{ needs.resolve.outputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Download source run sanitized report artifacts
+        if: steps.resume_source.outputs.has_report_artifacts == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: trulyopen-audit-report-round-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/trulyopen/resume-source/report
+          run-id: ${{ needs.resolve.outputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Download source run resume history artifact
+        if: steps.resume_source.outputs.has_resume_history == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trulyopen-resume-history
+          path: ${{ runner.temp }}/trulyopen/resume-source/history
+          run-id: ${{ needs.resolve.outputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Ensure resume report artifact directory exists
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/trulyopen/resume-source/report" "$RUNNER_TEMP/trulyopen/resume-source/history"
+
+      - id: upstream_base
+        name: Resolve upstream tag base commit
+        shell: bash
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init .
+          git -c core.hooksPath=/dev/null remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          git -c core.hooksPath=/dev/null fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}"
+          base_sha="$(git rev-parse "FETCH_HEAD^{commit}")"
+          [[ "$base_sha" =~ ^[0-9a-f]{40}$ ]]
+          git branch -f base "$base_sha"
+          git config user.name "trulyopen-agent"
+          git config user.email "${GITHUB_REPOSITORY}@users.noreply.github.com"
+          echo "base_sha=${base_sha}" >> "$GITHUB_OUTPUT"
+
+      - id: resume_validate
+        name: Validate resume artifact chain and restore state
+        shell: bash
+        timeout-minutes: 20
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
+          SOURCE_STATE_DIR: ${{ runner.temp }}/trulyopen/resume-source/state
+          SOURCE_REPORT_DIR: ${{ runner.temp }}/trulyopen/resume-source/report
+          SOURCE_HISTORY_DIR: ${{ runner.temp }}/trulyopen/resume-source/history
+          STATE_OUT: ${{ runner.temp }}/trulyopen/resume-state-out
+          HISTORY_OUT: ${{ runner.temp }}/trulyopen/resume-history-out
+          RESUME_RUN_ID: ${{ needs.resolve.outputs.resume_run_id }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          UPSTREAM_BASE_SHA: ${{ steps.upstream_base.outputs.base_sha }}
+          TARGET_ROUNDS: ${{ needs.resolve.outputs.audit_rounds }}
+          MAX_ROUNDS: ${{ needs.resolve.outputs.audit_max_rounds }}
+          AUTOMATION_TREE: ${{ steps.automation_hash.outputs.tree }}
+          AUTOMATION_RUNTIME: ${{ steps.automation_hash.outputs.runtime }}
+        run: |
+          set -euo pipefail
+          actual_tree="$(cd "$AUTOMATION_DIR" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs | sha256sum | awk '{print $1}')"
+          [[ "$actual_tree" == "${AUTOMATION_TREE}" ]] || { echo "::error::Automation files changed before restore."; exit 1; }
+          actual_runtime="$(cd "$AUTOMATION_DIR" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs agent-config/opencode/opencode.json | sha256sum | awk '{print $1}')"
+          [[ "$actual_runtime" == "${AUTOMATION_RUNTIME}" ]] || { echo "::error::Automation runtime changed before restore."; exit 1; }
+          node "$AUTOMATION_DIR/audit-gate.mjs" resume-validate \
+            --source-state-dir "$SOURCE_STATE_DIR" \
+            --source-report-dir "$SOURCE_REPORT_DIR" \
+            --source-history-dir "$SOURCE_HISTORY_DIR" \
+            --state-out "$STATE_OUT" \
+            --history-out "$HISTORY_OUT" \
+            --github-output "$GITHUB_OUTPUT" \
+            --run-id "$RESUME_RUN_ID" \
+            --upstream-tag "$UPSTREAM_TAG" \
+            --release-tag "$RELEASE_TAG" \
+            --upstream-base-sha "$UPSTREAM_BASE_SHA" \
+            --target "$TARGET_ROUNDS" \
+            --max "$MAX_ROUNDS" \
+            --automation-sha "$AUTOMATION_TREE" \
+            --automation-runtime "$AUTOMATION_RUNTIME"
+
+      - id: validate_resumed_candidate
+        name: Validate resumed candidate history and protected paths
+        shell: bash
+        timeout-minutes: 15
+        env:
+          PATH: ${{ steps.toolchain.outputs.path }}
+          BASH_ENV: ""
+          NODE_OPTIONS: ""
+          LD_PRELOAD: ""
+          AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
+          STATE_OUT: ${{ runner.temp }}/trulyopen/resume-state-out
+          UPSTREAM_BASE_SHA: ${{ steps.upstream_base.outputs.base_sha }}
+          RESUME_HEAD_SHA: ${{ steps.resume_validate.outputs.resume_head_sha }}
+        run: |
+          set -euo pipefail
+          base_sha="$(git rev-parse base)"
+          [[ "$base_sha" == "$UPSTREAM_BASE_SHA" ]] || { echo "::error::Upstream base mismatch during resume."; exit 1; }
+          [[ "$RESUME_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid resumed candidate SHA."; exit 1; }
+          bundle="$STATE_OUT/candidate.bundle"
+          [[ -f "$bundle" && ! -L "$bundle" ]] || { echo "::error::Resumed candidate bundle is missing or not regular."; exit 1; }
+          bundle_heads="$(git bundle list-heads "$bundle")"
+          if [[ "$(printf '%s\n' "$bundle_heads" | wc -l)" -ne 1 ]] || [[ "$(printf '%s\n' "$bundle_heads" | awk '{print $1}')" != "$RESUME_HEAD_SHA" ]]; then
+            echo "::error::Resumed candidate bundle head mismatch."
+            exit 1
+          fi
+          git -c core.hooksPath=/dev/null fetch --no-tags "$bundle" "HEAD:refs/heads/trulyopen"
+          if [[ "$(git rev-parse refs/heads/trulyopen)" != "$RESUME_HEAD_SHA" ]]; then
+            echo "::error::Resumed candidate bundle did not contain the expected commit."
+            exit 1
+          fi
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/.opencode/' '!/.agents/' '!/.claude/' '!/opencode.json' '!/opencode.jsonc' '!/AGENTS.md' '!/CLAUDE.md' '!**/.opencode/' '!**/.agents/' '!**/.claude/' '!**/opencode.json' '!**/opencode.jsonc' '!**/AGENTS.md' '!**/CLAUDE.md'
+          git -c checkout.workers=0 checkout -B trulyopen "$RESUME_HEAD_SHA"
+          if [[ "$(git rev-parse HEAD)" != "$RESUME_HEAD_SHA" ]]; then
+            echo "::error::Checked out resumed candidate does not match expected SHA."
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "::error::Resumed candidate checkout is not clean."
+            git status --short
+            exit 1
+          fi
+          if ! git ls-files -v | awk '{ tag=substr($0,1,1); path=substr($0,3); sub(/^"/, "", path); if (tag ~ /^[a-z]/) { print; bad=1; next } if (tag == "S" && path !~ /(^|\/)(\.repos\/|\.opencode\/|\.agents\/|\.claude\/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$)/) { print; bad=1 } } END { exit bad }'; then
+            echo "::error::Resumed candidate has hidden index flags (assume-unchanged/skip-worktree)."
+            exit 1
+          fi
+          if [[ "$RESUME_HEAD_SHA" == "$base_sha" ]] || ! git merge-base --is-ancestor "$base_sha" "$RESUME_HEAD_SHA"; then
+            echo "::error::Resumed candidate does not descend from the upstream base."
+            exit 1
+          fi
+          commit_count="$(git rev-list --count "${base_sha}..${RESUME_HEAD_SHA}")"
+          if (( commit_count < 1 || commit_count > 20 )); then
+            echo "::error::Resumed candidate contains invalid number of commits above upstream base: ${commit_count}."
+            exit 1
+          fi
+          if (( $(git rev-list --merges --count "${base_sha}..${RESUME_HEAD_SHA}") > 0 )); then
+            echo "::error::Resumed candidate history must be linear."
+            exit 1
+          fi
+          allowed_scripts='^scripts/(lib/public-config(\.test)?\.ts|build-desktop-artifact(\.test)?\.ts|install\.(sh|ps1|test\.ts)|npm-launcher/t3\.mjs|aur-release\.test\.ts)$'
+          forbidden=()
+          while IFS= read -r -d '' path; do
+            if [[ "$path" =~ ^(\.github/|\.repos/|scripts/|\.opencode/|\.agents/|\.claude/) ]] || [[ "$path" =~ (^|/)(\.opencode/|\.agents/|\.claude/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$|\.pnpmfile\.cjs$|pnpmfile\.cjs$|\.npmrc$) ]] || [[ "$path" =~ ^(\.env\.example|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$ ]]; then
+              if [[ ! "$path" =~ $allowed_scripts ]]; then
+                forbidden+=("$path")
+              fi
+            fi
+          done < <(git diff --no-renames --name-only -z "${base_sha}..${RESUME_HEAD_SHA}")
+          node "$AUTOMATION_DIR/package-lifecycle-guard.mjs" --root . --base "$base_sha" --head "$RESUME_HEAD_SHA"
+          if (( ${#forbidden[@]} > 0 )); then
+            echo "::error::Resumed candidate modifies protected paths:"
+            printf '  %q\n' "${forbidden[@]}"
+            exit 1
+          fi
+
+      - name: Upload restored audit state
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trulyopen-state-after-round-${{ steps.resume_validate.outputs.resume_from_round }}
+          path: ${{ runner.temp }}/trulyopen/resume-state-out
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload resume history
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trulyopen-resume-history
+          path: ${{ runner.temp }}/trulyopen/resume-history-out
+          if-no-files-found: error
+          retention-days: 7
+
+  audit_context:
+    name: Select audit context
+    needs: [resolve, prepare, resume]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.resolve.result == 'success' &&
+      needs.resolve.outputs.should_run == 'true' &&
+      (needs.prepare.result == 'success' || needs.resume.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      continue: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.continue || needs.resume.outputs.continue }}
+      initial_candidate_sha: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.initial_candidate_sha || needs.resume.outputs.initial_candidate_sha }}
+      upstream_base_sha: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.upstream_base_sha || needs.resume.outputs.upstream_base_sha }}
+      automation_sha: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.automation_sha || needs.resume.outputs.automation_sha }}
+      automation_runtime: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.automation_runtime || needs.resume.outputs.automation_runtime }}
+      resume_run_id: ${{ needs.resume.result == 'success' && needs.resume.outputs.resume_run_id || '' }}
+      resume_from_round: ${{ needs.resume.result == 'success' && needs.resume.outputs.resume_from_round || '0' }}
+      resume_head_sha: ${{ needs.resume.result == 'success' && needs.resume.outputs.resume_head_sha || needs.prepare.outputs.initial_candidate_sha }}
+      release_eligible: ${{ needs.resume.result == 'success' && needs.resume.outputs.release_eligible || 'false' }}
+      audit_status: ${{ needs.resume.result == 'success' && needs.resume.outputs.audit_status || 'in_progress' }}
+      exhausted: ${{ needs.resume.result == 'success' && needs.resume.outputs.exhausted || 'false' }}
+    steps:
+      - name: Confirm selected audit context
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Audit context $(if [[ \"${{ needs.prepare.result }}\" == "success" ]]; then echo fresh; else echo resumed; fi) selected."
+
   audit_round_1:
     name: Audit round 1
-    needs: [resolve, prepare]
-    if: needs.prepare.result == 'success' && needs.prepare.outputs.continue == 'true'
+    needs: [resolve, audit_context]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) == 0
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1111,21 +1605,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
+      previous_head_sha: ${{ needs.audit_context.outputs.resume_head_sha }}
       previous_state_artifact: trulyopen-state-after-round-0
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 0 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_2:
     name: Audit round 2
-    needs: [resolve, prepare, audit_round_1]
-    if: needs.prepare.result == 'success' && needs.audit_round_1.result == 'success' && needs.audit_round_1.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_1]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 2 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 1 ||
+        (needs.audit_round_1.result == 'success' && needs.audit_round_1.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1135,21 +1638,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_1.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 1 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_1.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-1
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 1 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_3:
     name: Audit round 3
-    needs: [resolve, prepare, audit_round_2]
-    if: needs.prepare.result == 'success' && needs.audit_round_2.result == 'success' && needs.audit_round_2.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_2]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 3 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 2 ||
+        (needs.audit_round_2.result == 'success' && needs.audit_round_2.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1159,21 +1671,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_2.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 2 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_2.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-2
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 2 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_4:
     name: Audit round 4
-    needs: [resolve, prepare, audit_round_3]
-    if: needs.prepare.result == 'success' && needs.audit_round_3.result == 'success' && needs.audit_round_3.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_3]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 4 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 3 ||
+        (needs.audit_round_3.result == 'success' && needs.audit_round_3.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1183,21 +1704,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_3.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 3 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_3.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-3
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 3 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_5:
     name: Audit round 5
-    needs: [resolve, prepare, audit_round_4]
-    if: needs.prepare.result == 'success' && needs.audit_round_4.result == 'success' && needs.audit_round_4.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_4]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 5 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 4 ||
+        (needs.audit_round_4.result == 'success' && needs.audit_round_4.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1207,21 +1737,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_4.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 4 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_4.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-4
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 4 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_6:
     name: Audit round 6
-    needs: [resolve, prepare, audit_round_5]
-    if: needs.prepare.result == 'success' && needs.audit_round_5.result == 'success' && needs.audit_round_5.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_5]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 6 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 5 ||
+        (needs.audit_round_5.result == 'success' && needs.audit_round_5.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1231,21 +1770,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_5.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 5 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_5.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-5
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 5 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_7:
     name: Audit round 7
-    needs: [resolve, prepare, audit_round_6]
-    if: needs.prepare.result == 'success' && needs.audit_round_6.result == 'success' && needs.audit_round_6.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_6]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 7 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 6 ||
+        (needs.audit_round_6.result == 'success' && needs.audit_round_6.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1255,21 +1803,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_6.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 6 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_6.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-6
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 6 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_8:
     name: Audit round 8
-    needs: [resolve, prepare, audit_round_7]
-    if: needs.prepare.result == 'success' && needs.audit_round_7.result == 'success' && needs.audit_round_7.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_7]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 8 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 7 ||
+        (needs.audit_round_7.result == 'success' && needs.audit_round_7.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1279,21 +1836,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_7.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 7 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_7.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-7
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 7 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_9:
     name: Audit round 9
-    needs: [resolve, prepare, audit_round_8]
-    if: needs.prepare.result == 'success' && needs.audit_round_8.result == 'success' && needs.audit_round_8.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_8]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 9 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 8 ||
+        (needs.audit_round_8.result == 'success' && needs.audit_round_8.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1303,21 +1869,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_8.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 8 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_8.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-8
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 8 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_10:
     name: Audit round 10
-    needs: [resolve, prepare, audit_round_9]
-    if: needs.prepare.result == 'success' && needs.audit_round_9.result == 'success' && needs.audit_round_9.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_9]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 10 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 9 ||
+        (needs.audit_round_9.result == 'success' && needs.audit_round_9.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1327,21 +1902,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_9.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 9 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_9.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-9
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 9 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_11:
     name: Audit round 11
-    needs: [resolve, prepare, audit_round_10]
-    if: needs.prepare.result == 'success' && needs.audit_round_10.result == 'success' && needs.audit_round_10.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_10]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 11 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 10 ||
+        (needs.audit_round_10.result == 'success' && needs.audit_round_10.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1351,21 +1935,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_10.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 10 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_10.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-10
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 10 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_12:
     name: Audit round 12
-    needs: [resolve, prepare, audit_round_11]
-    if: needs.prepare.result == 'success' && needs.audit_round_11.result == 'success' && needs.audit_round_11.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_11]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 12 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 11 ||
+        (needs.audit_round_11.result == 'success' && needs.audit_round_11.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1375,21 +1968,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_11.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 11 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_11.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-11
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 11 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_13:
     name: Audit round 13
-    needs: [resolve, prepare, audit_round_12]
-    if: needs.prepare.result == 'success' && needs.audit_round_12.result == 'success' && needs.audit_round_12.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_12]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 13 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 12 ||
+        (needs.audit_round_12.result == 'success' && needs.audit_round_12.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1399,21 +2001,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_12.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 12 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_12.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-12
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 12 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_14:
     name: Audit round 14
-    needs: [resolve, prepare, audit_round_13]
-    if: needs.prepare.result == 'success' && needs.audit_round_13.result == 'success' && needs.audit_round_13.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_13]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 14 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 13 ||
+        (needs.audit_round_13.result == 'success' && needs.audit_round_13.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1423,21 +2034,30 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_13.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 13 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_13.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-13
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 13 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
   audit_round_15:
     name: Audit round 15
-    needs: [resolve, prepare, audit_round_14]
-    if: needs.prepare.result == 'success' && needs.audit_round_14.result == 'success' && needs.audit_round_14.outputs.continue == 'true'
+    needs: [resolve, audit_context, audit_round_14]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.audit_context.outputs.continue == 'true' &&
+      fromJSON(needs.audit_context.outputs.resume_from_round) < 15 &&
+      (
+        fromJSON(needs.audit_context.outputs.resume_from_round) == 14 ||
+        (needs.audit_round_14.result == 'success' && needs.audit_round_14.outputs.continue == 'true')
+      )
     uses: ./.github/workflows/trulyopen-audit-round.yml
     permissions:
       actions: read
@@ -1447,14 +2067,15 @@ jobs:
       model: ${{ inputs.model || '' }}
       variant: ${{ inputs.variant || '' }}
       upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}
-      upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}
+      upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}
       target_rounds: ${{ needs.resolve.outputs.audit_rounds }}
       max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}
-      previous_head_sha: ${{ needs.audit_round_14.outputs.head_sha }}
+      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 14 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_14.outputs.head_sha }}
       previous_state_artifact: trulyopen-state-after-round-14
-      initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}
-      automation_sha: ${{ needs.prepare.outputs.automation_sha }}
-      automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}
+      initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}
+      automation_sha: ${{ needs.audit_context.outputs.automation_sha }}
+      automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}
+      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 14 && 'true' || 'false' }}
     secrets:
       TRULYOPEN_AGENT_API_KEY: ${{ secrets.TRULYOPEN_AGENT_API_KEY }}
 
@@ -1463,7 +2084,7 @@ jobs:
     needs:
       [
         resolve,
-        prepare,
+        audit_context,
         audit_round_1,
         audit_round_2,
         audit_round_3,
@@ -1481,23 +2102,25 @@ jobs:
         audit_round_15,
       ]
     if: >-
-      needs.prepare.result == 'success' &&
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
       (
-        needs.audit_round_1.outputs.passed == 'true' ||
-        needs.audit_round_2.outputs.passed == 'true' ||
-        needs.audit_round_3.outputs.passed == 'true' ||
-        needs.audit_round_4.outputs.passed == 'true' ||
-        needs.audit_round_5.outputs.passed == 'true' ||
-        needs.audit_round_6.outputs.passed == 'true' ||
-        needs.audit_round_7.outputs.passed == 'true' ||
-        needs.audit_round_8.outputs.passed == 'true' ||
-        needs.audit_round_9.outputs.passed == 'true' ||
-        needs.audit_round_10.outputs.passed == 'true' ||
-        needs.audit_round_11.outputs.passed == 'true' ||
-        needs.audit_round_12.outputs.passed == 'true' ||
-        needs.audit_round_13.outputs.passed == 'true' ||
-        needs.audit_round_14.outputs.passed == 'true' ||
-        needs.audit_round_15.outputs.passed == 'true'
+        needs.audit_context.outputs.release_eligible == 'true' ||
+        needs.audit_round_1.outputs.release_eligible == 'true' ||
+        needs.audit_round_2.outputs.release_eligible == 'true' ||
+        needs.audit_round_3.outputs.release_eligible == 'true' ||
+        needs.audit_round_4.outputs.release_eligible == 'true' ||
+        needs.audit_round_5.outputs.release_eligible == 'true' ||
+        needs.audit_round_6.outputs.release_eligible == 'true' ||
+        needs.audit_round_7.outputs.release_eligible == 'true' ||
+        needs.audit_round_8.outputs.release_eligible == 'true' ||
+        needs.audit_round_9.outputs.release_eligible == 'true' ||
+        needs.audit_round_10.outputs.release_eligible == 'true' ||
+        needs.audit_round_11.outputs.release_eligible == 'true' ||
+        needs.audit_round_12.outputs.release_eligible == 'true' ||
+        needs.audit_round_13.outputs.release_eligible == 'true' ||
+        needs.audit_round_14.outputs.release_eligible == 'true' ||
+        needs.audit_round_15.outputs.release_eligible == 'true'
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -1509,8 +2132,16 @@ jobs:
       audit_sha: ${{ steps.finalize.outputs.audit_sha }}
       audit_rounds_completed: ${{ steps.finalize.outputs.audit_rounds_completed }}
       audit_clean_round: ${{ steps.finalize.outputs.audit_clean_round }}
+      audit_status: ${{ steps.finalize.outputs.audit_status }}
+      release_eligible: ${{ steps.finalize.outputs.release_eligible }}
+      exhausted: ${{ steps.finalize.outputs.exhausted }}
+      audit_max_rounds: ${{ steps.finalize.outputs.audit_max_rounds }}
+      audit_target_rounds: ${{ steps.finalize.outputs.audit_target_rounds }}
+      resume_run_id: ${{ steps.finalize.outputs.resume_run_id }}
+      resume_from_round: ${{ steps.finalize.outputs.resume_from_round }}
       candidate: ${{ steps.finalize.outputs.candidate }}
       automation_sha: ${{ steps.finalize.outputs.automation_sha }}
+      automation_runtime: ${{ steps.finalize.outputs.automation_runtime }}
     steps:
       - name: Checkout automation files
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1564,11 +2195,23 @@ jobs:
           path: ${{ runner.temp }}/trulyopen-state-artifacts
 
       - name: Download per-round sanitized report artifacts
+        if: needs.audit_context.outputs.continue == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: trulyopen-audit-report-round-*
           merge-multiple: false
           path: ${{ runner.temp }}/trulyopen-round-reports
+
+      - name: Download resume history artifacts
+        if: needs.audit_context.outputs.resume_run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trulyopen-resume-history
+          path: ${{ runner.temp }}/trulyopen-resume-history
+
+      - name: Ensure finalize artifact directories exist
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/trulyopen-state-artifacts" "$RUNNER_TEMP/trulyopen-round-reports"
 
       - id: finalize
         name: Validate audit history and finalize release source
@@ -1582,16 +2225,20 @@ jobs:
           AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
           STATE_ARTIFACTS_DIR: ${{ runner.temp }}/trulyopen-state-artifacts
           ROUND_REPORTS_DIR: ${{ runner.temp }}/trulyopen-round-reports
+          RESUME_HISTORY_DIR: ${{ runner.temp }}/trulyopen-resume-history
           FINAL_DIR: ${{ runner.temp }}/trulyopen-final
           UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
-          UPSTREAM_BASE_SHA: ${{ needs.prepare.outputs.upstream_base_sha }}
-          INITIAL_CANDIDATE_SHA: ${{ needs.prepare.outputs.initial_candidate_sha }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          UPSTREAM_BASE_SHA: ${{ needs.audit_context.outputs.upstream_base_sha }}
+          INITIAL_CANDIDATE_SHA: ${{ needs.audit_context.outputs.initial_candidate_sha }}
           TARGET_ROUNDS: ${{ needs.resolve.outputs.audit_rounds }}
           MAX_ROUNDS: ${{ needs.resolve.outputs.audit_max_rounds }}
-          EXPECTED_AUTOMATION_SHA: ${{ needs.prepare.outputs.automation_sha }}
-          EXPECTED_AUTOMATION_RUNTIME: ${{ needs.prepare.outputs.automation_runtime }}
+          EXPECTED_AUTOMATION_SHA: ${{ needs.audit_context.outputs.automation_sha }}
+          EXPECTED_AUTOMATION_RUNTIME: ${{ needs.audit_context.outputs.automation_runtime }}
           SKIP_AGENT: ${{ needs.resolve.outputs.skip_agent }}
           REUSE_SHA: ${{ needs.resolve.outputs.reuse_sha }}
+          RESUME_RUN_ID: ${{ needs.audit_context.outputs.resume_run_id }}
+          RESUME_FROM_ROUND: ${{ needs.audit_context.outputs.resume_from_round }}
           ROUND_1_HEAD: ${{ needs.audit_round_1.outputs.head_sha }}
           ROUND_1_AUDITED: ${{ needs.audit_round_1.outputs.audited_sha }}
           ROUND_1_ISSUES: ${{ needs.audit_round_1.outputs.issues_found }}
@@ -1599,6 +2246,9 @@ jobs:
           ROUND_1_PASSED: ${{ needs.audit_round_1.outputs.passed }}
           ROUND_1_CLEAN_ROUND: ${{ needs.audit_round_1.outputs.clean_round }}
           ROUND_1_ROUNDS: ${{ needs.audit_round_1.outputs.rounds_completed }}
+          ROUND_1_AUDIT_STATUS: ${{ needs.audit_round_1.outputs.audit_status }}
+          ROUND_1_RELEASE_ELIGIBLE: ${{ needs.audit_round_1.outputs.release_eligible }}
+          ROUND_1_EXHAUSTED: ${{ needs.audit_round_1.outputs.exhausted }}
           ROUND_2_HEAD: ${{ needs.audit_round_2.outputs.head_sha }}
           ROUND_2_AUDITED: ${{ needs.audit_round_2.outputs.audited_sha }}
           ROUND_2_ISSUES: ${{ needs.audit_round_2.outputs.issues_found }}
@@ -1606,6 +2256,9 @@ jobs:
           ROUND_2_PASSED: ${{ needs.audit_round_2.outputs.passed }}
           ROUND_2_CLEAN_ROUND: ${{ needs.audit_round_2.outputs.clean_round }}
           ROUND_2_ROUNDS: ${{ needs.audit_round_2.outputs.rounds_completed }}
+          ROUND_2_AUDIT_STATUS: ${{ needs.audit_round_2.outputs.audit_status }}
+          ROUND_2_RELEASE_ELIGIBLE: ${{ needs.audit_round_2.outputs.release_eligible }}
+          ROUND_2_EXHAUSTED: ${{ needs.audit_round_2.outputs.exhausted }}
           ROUND_3_HEAD: ${{ needs.audit_round_3.outputs.head_sha }}
           ROUND_3_AUDITED: ${{ needs.audit_round_3.outputs.audited_sha }}
           ROUND_3_ISSUES: ${{ needs.audit_round_3.outputs.issues_found }}
@@ -1613,6 +2266,9 @@ jobs:
           ROUND_3_PASSED: ${{ needs.audit_round_3.outputs.passed }}
           ROUND_3_CLEAN_ROUND: ${{ needs.audit_round_3.outputs.clean_round }}
           ROUND_3_ROUNDS: ${{ needs.audit_round_3.outputs.rounds_completed }}
+          ROUND_3_AUDIT_STATUS: ${{ needs.audit_round_3.outputs.audit_status }}
+          ROUND_3_RELEASE_ELIGIBLE: ${{ needs.audit_round_3.outputs.release_eligible }}
+          ROUND_3_EXHAUSTED: ${{ needs.audit_round_3.outputs.exhausted }}
           ROUND_4_HEAD: ${{ needs.audit_round_4.outputs.head_sha }}
           ROUND_4_AUDITED: ${{ needs.audit_round_4.outputs.audited_sha }}
           ROUND_4_ISSUES: ${{ needs.audit_round_4.outputs.issues_found }}
@@ -1620,6 +2276,9 @@ jobs:
           ROUND_4_PASSED: ${{ needs.audit_round_4.outputs.passed }}
           ROUND_4_CLEAN_ROUND: ${{ needs.audit_round_4.outputs.clean_round }}
           ROUND_4_ROUNDS: ${{ needs.audit_round_4.outputs.rounds_completed }}
+          ROUND_4_AUDIT_STATUS: ${{ needs.audit_round_4.outputs.audit_status }}
+          ROUND_4_RELEASE_ELIGIBLE: ${{ needs.audit_round_4.outputs.release_eligible }}
+          ROUND_4_EXHAUSTED: ${{ needs.audit_round_4.outputs.exhausted }}
           ROUND_5_HEAD: ${{ needs.audit_round_5.outputs.head_sha }}
           ROUND_5_AUDITED: ${{ needs.audit_round_5.outputs.audited_sha }}
           ROUND_5_ISSUES: ${{ needs.audit_round_5.outputs.issues_found }}
@@ -1627,6 +2286,9 @@ jobs:
           ROUND_5_PASSED: ${{ needs.audit_round_5.outputs.passed }}
           ROUND_5_CLEAN_ROUND: ${{ needs.audit_round_5.outputs.clean_round }}
           ROUND_5_ROUNDS: ${{ needs.audit_round_5.outputs.rounds_completed }}
+          ROUND_5_AUDIT_STATUS: ${{ needs.audit_round_5.outputs.audit_status }}
+          ROUND_5_RELEASE_ELIGIBLE: ${{ needs.audit_round_5.outputs.release_eligible }}
+          ROUND_5_EXHAUSTED: ${{ needs.audit_round_5.outputs.exhausted }}
           ROUND_6_HEAD: ${{ needs.audit_round_6.outputs.head_sha }}
           ROUND_6_AUDITED: ${{ needs.audit_round_6.outputs.audited_sha }}
           ROUND_6_ISSUES: ${{ needs.audit_round_6.outputs.issues_found }}
@@ -1634,6 +2296,9 @@ jobs:
           ROUND_6_PASSED: ${{ needs.audit_round_6.outputs.passed }}
           ROUND_6_CLEAN_ROUND: ${{ needs.audit_round_6.outputs.clean_round }}
           ROUND_6_ROUNDS: ${{ needs.audit_round_6.outputs.rounds_completed }}
+          ROUND_6_AUDIT_STATUS: ${{ needs.audit_round_6.outputs.audit_status }}
+          ROUND_6_RELEASE_ELIGIBLE: ${{ needs.audit_round_6.outputs.release_eligible }}
+          ROUND_6_EXHAUSTED: ${{ needs.audit_round_6.outputs.exhausted }}
           ROUND_7_HEAD: ${{ needs.audit_round_7.outputs.head_sha }}
           ROUND_7_AUDITED: ${{ needs.audit_round_7.outputs.audited_sha }}
           ROUND_7_ISSUES: ${{ needs.audit_round_7.outputs.issues_found }}
@@ -1641,6 +2306,9 @@ jobs:
           ROUND_7_PASSED: ${{ needs.audit_round_7.outputs.passed }}
           ROUND_7_CLEAN_ROUND: ${{ needs.audit_round_7.outputs.clean_round }}
           ROUND_7_ROUNDS: ${{ needs.audit_round_7.outputs.rounds_completed }}
+          ROUND_7_AUDIT_STATUS: ${{ needs.audit_round_7.outputs.audit_status }}
+          ROUND_7_RELEASE_ELIGIBLE: ${{ needs.audit_round_7.outputs.release_eligible }}
+          ROUND_7_EXHAUSTED: ${{ needs.audit_round_7.outputs.exhausted }}
           ROUND_8_HEAD: ${{ needs.audit_round_8.outputs.head_sha }}
           ROUND_8_AUDITED: ${{ needs.audit_round_8.outputs.audited_sha }}
           ROUND_8_ISSUES: ${{ needs.audit_round_8.outputs.issues_found }}
@@ -1648,6 +2316,9 @@ jobs:
           ROUND_8_PASSED: ${{ needs.audit_round_8.outputs.passed }}
           ROUND_8_CLEAN_ROUND: ${{ needs.audit_round_8.outputs.clean_round }}
           ROUND_8_ROUNDS: ${{ needs.audit_round_8.outputs.rounds_completed }}
+          ROUND_8_AUDIT_STATUS: ${{ needs.audit_round_8.outputs.audit_status }}
+          ROUND_8_RELEASE_ELIGIBLE: ${{ needs.audit_round_8.outputs.release_eligible }}
+          ROUND_8_EXHAUSTED: ${{ needs.audit_round_8.outputs.exhausted }}
           ROUND_9_HEAD: ${{ needs.audit_round_9.outputs.head_sha }}
           ROUND_9_AUDITED: ${{ needs.audit_round_9.outputs.audited_sha }}
           ROUND_9_ISSUES: ${{ needs.audit_round_9.outputs.issues_found }}
@@ -1655,6 +2326,9 @@ jobs:
           ROUND_9_PASSED: ${{ needs.audit_round_9.outputs.passed }}
           ROUND_9_CLEAN_ROUND: ${{ needs.audit_round_9.outputs.clean_round }}
           ROUND_9_ROUNDS: ${{ needs.audit_round_9.outputs.rounds_completed }}
+          ROUND_9_AUDIT_STATUS: ${{ needs.audit_round_9.outputs.audit_status }}
+          ROUND_9_RELEASE_ELIGIBLE: ${{ needs.audit_round_9.outputs.release_eligible }}
+          ROUND_9_EXHAUSTED: ${{ needs.audit_round_9.outputs.exhausted }}
           ROUND_10_HEAD: ${{ needs.audit_round_10.outputs.head_sha }}
           ROUND_10_AUDITED: ${{ needs.audit_round_10.outputs.audited_sha }}
           ROUND_10_ISSUES: ${{ needs.audit_round_10.outputs.issues_found }}
@@ -1662,6 +2336,9 @@ jobs:
           ROUND_10_PASSED: ${{ needs.audit_round_10.outputs.passed }}
           ROUND_10_CLEAN_ROUND: ${{ needs.audit_round_10.outputs.clean_round }}
           ROUND_10_ROUNDS: ${{ needs.audit_round_10.outputs.rounds_completed }}
+          ROUND_10_AUDIT_STATUS: ${{ needs.audit_round_10.outputs.audit_status }}
+          ROUND_10_RELEASE_ELIGIBLE: ${{ needs.audit_round_10.outputs.release_eligible }}
+          ROUND_10_EXHAUSTED: ${{ needs.audit_round_10.outputs.exhausted }}
           ROUND_11_HEAD: ${{ needs.audit_round_11.outputs.head_sha }}
           ROUND_11_AUDITED: ${{ needs.audit_round_11.outputs.audited_sha }}
           ROUND_11_ISSUES: ${{ needs.audit_round_11.outputs.issues_found }}
@@ -1669,6 +2346,9 @@ jobs:
           ROUND_11_PASSED: ${{ needs.audit_round_11.outputs.passed }}
           ROUND_11_CLEAN_ROUND: ${{ needs.audit_round_11.outputs.clean_round }}
           ROUND_11_ROUNDS: ${{ needs.audit_round_11.outputs.rounds_completed }}
+          ROUND_11_AUDIT_STATUS: ${{ needs.audit_round_11.outputs.audit_status }}
+          ROUND_11_RELEASE_ELIGIBLE: ${{ needs.audit_round_11.outputs.release_eligible }}
+          ROUND_11_EXHAUSTED: ${{ needs.audit_round_11.outputs.exhausted }}
           ROUND_12_HEAD: ${{ needs.audit_round_12.outputs.head_sha }}
           ROUND_12_AUDITED: ${{ needs.audit_round_12.outputs.audited_sha }}
           ROUND_12_ISSUES: ${{ needs.audit_round_12.outputs.issues_found }}
@@ -1676,6 +2356,9 @@ jobs:
           ROUND_12_PASSED: ${{ needs.audit_round_12.outputs.passed }}
           ROUND_12_CLEAN_ROUND: ${{ needs.audit_round_12.outputs.clean_round }}
           ROUND_12_ROUNDS: ${{ needs.audit_round_12.outputs.rounds_completed }}
+          ROUND_12_AUDIT_STATUS: ${{ needs.audit_round_12.outputs.audit_status }}
+          ROUND_12_RELEASE_ELIGIBLE: ${{ needs.audit_round_12.outputs.release_eligible }}
+          ROUND_12_EXHAUSTED: ${{ needs.audit_round_12.outputs.exhausted }}
           ROUND_13_HEAD: ${{ needs.audit_round_13.outputs.head_sha }}
           ROUND_13_AUDITED: ${{ needs.audit_round_13.outputs.audited_sha }}
           ROUND_13_ISSUES: ${{ needs.audit_round_13.outputs.issues_found }}
@@ -1683,6 +2366,9 @@ jobs:
           ROUND_13_PASSED: ${{ needs.audit_round_13.outputs.passed }}
           ROUND_13_CLEAN_ROUND: ${{ needs.audit_round_13.outputs.clean_round }}
           ROUND_13_ROUNDS: ${{ needs.audit_round_13.outputs.rounds_completed }}
+          ROUND_13_AUDIT_STATUS: ${{ needs.audit_round_13.outputs.audit_status }}
+          ROUND_13_RELEASE_ELIGIBLE: ${{ needs.audit_round_13.outputs.release_eligible }}
+          ROUND_13_EXHAUSTED: ${{ needs.audit_round_13.outputs.exhausted }}
           ROUND_14_HEAD: ${{ needs.audit_round_14.outputs.head_sha }}
           ROUND_14_AUDITED: ${{ needs.audit_round_14.outputs.audited_sha }}
           ROUND_14_ISSUES: ${{ needs.audit_round_14.outputs.issues_found }}
@@ -1690,6 +2376,9 @@ jobs:
           ROUND_14_PASSED: ${{ needs.audit_round_14.outputs.passed }}
           ROUND_14_CLEAN_ROUND: ${{ needs.audit_round_14.outputs.clean_round }}
           ROUND_14_ROUNDS: ${{ needs.audit_round_14.outputs.rounds_completed }}
+          ROUND_14_AUDIT_STATUS: ${{ needs.audit_round_14.outputs.audit_status }}
+          ROUND_14_RELEASE_ELIGIBLE: ${{ needs.audit_round_14.outputs.release_eligible }}
+          ROUND_14_EXHAUSTED: ${{ needs.audit_round_14.outputs.exhausted }}
           ROUND_15_HEAD: ${{ needs.audit_round_15.outputs.head_sha }}
           ROUND_15_AUDITED: ${{ needs.audit_round_15.outputs.audited_sha }}
           ROUND_15_ISSUES: ${{ needs.audit_round_15.outputs.issues_found }}
@@ -1697,6 +2386,9 @@ jobs:
           ROUND_15_PASSED: ${{ needs.audit_round_15.outputs.passed }}
           ROUND_15_CLEAN_ROUND: ${{ needs.audit_round_15.outputs.clean_round }}
           ROUND_15_ROUNDS: ${{ needs.audit_round_15.outputs.rounds_completed }}
+          ROUND_15_AUDIT_STATUS: ${{ needs.audit_round_15.outputs.audit_status }}
+          ROUND_15_RELEASE_ELIGIBLE: ${{ needs.audit_round_15.outputs.release_eligible }}
+          ROUND_15_EXHAUSTED: ${{ needs.audit_round_15.outputs.exhausted }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
@@ -1708,9 +2400,20 @@ jobs:
           [[ "$actual_tree" == "$EXPECTED_AUTOMATION_SHA" ]] || fail "Staged automation files differ from the prepared run."
           [[ "$EXPECTED_AUTOMATION_RUNTIME" =~ ^[0-9a-f]{64}$ ]] || fail "Prepared automation runtime digest is invalid."
           [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid upstream tag input."
+          [[ "$RELEASE_TAG" == "$UPSTREAM_TAG" ]] || fail "Release tag does not match upstream tag."
           [[ "$UPSTREAM_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid upstream base SHA input."
           [[ "$INITIAL_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid initial candidate SHA input."
           [[ "$TARGET_ROUNDS" =~ ^[0-9]+$ && "$MAX_ROUNDS" =~ ^[0-9]+$ ]] || fail "Invalid target/max round inputs."
+          [[ "$RESUME_RUN_ID" =~ ^([1-9][0-9]{0,19})?$ ]] || fail "Invalid resume run ID input."
+          [[ "$RESUME_FROM_ROUND" =~ ^([0-9]|1[0-5])$ ]] || fail "Invalid resume from round input."
+          resume_from_round=$((10#$RESUME_FROM_ROUND))
+          if [[ -z "$RESUME_RUN_ID" && "$resume_from_round" -ne 0 ]]; then
+            fail "Resume provenance is incomplete without a resume run ID."
+          fi
+          if [[ -n "$RESUME_RUN_ID" && "$resume_from_round" -gt "$MAX_ROUNDS" ]]; then
+            fail "Resume from round exceeds the configured maximum."
+          fi
+          (( resume_from_round <= 15 )) || fail "Resume from round is out of range."
           [[ -d "$STATE_ARTIFACTS_DIR" ]] || fail "Downloaded state artifacts directory is missing."
           [[ -d "$ROUND_REPORTS_DIR" ]] || fail "Downloaded report artifacts directory is missing."
 
@@ -1722,6 +2425,71 @@ jobs:
               fail "Downloaded artifacts contain an unexpected top-level entry in $root."
             fi
           done
+
+          if [[ -n "$RESUME_RUN_ID" ]]; then
+            [[ -d "$RESUME_HISTORY_DIR" ]] || fail "Resume history artifact directory is missing."
+            if find "$RESUME_HISTORY_DIR" -type l -print -quit | grep -q .; then
+              fail "Resume history artifact contains a symlink."
+            fi
+            history_top="$(LC_ALL=C find "$RESUME_HISTORY_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
+            if (( resume_from_round > 0 )); then
+              expected_history_top=$'provenance.json\nreports\nstates'
+            else
+              expected_history_top="provenance.json"
+            fi
+            [[ "$history_top" == "$expected_history_top" ]] || fail "Resume history artifact has unexpected or missing entries."
+            [[ -f "$RESUME_HISTORY_DIR/provenance.json" && ! -L "$RESUME_HISTORY_DIR/provenance.json" ]] || fail "Resume provenance file is missing or not regular."
+            jq -e --arg run "$RESUME_RUN_ID" --argjson from "$resume_from_round" --arg initial "$INITIAL_CANDIDATE_SHA" \
+              --arg tag "$UPSTREAM_TAG" --arg base "$UPSTREAM_BASE_SHA" --argjson target "$TARGET_ROUNDS" --argjson max "$MAX_ROUNDS" \
+              --arg automation "$EXPECTED_AUTOMATION_SHA" '
+                .source_run_id == $run and .from_round == $from and .initial_candidate_sha == $initial and
+                .upstream_tag == $tag and .release_tag == $tag and .upstream_base_sha == $base and
+                .target == $target and .max == $max and .automation_sha_current == $automation and
+                ([.source_rounds[]] | length) == ($from + 1) and
+                all(.source_rounds[]; (.round | type) == "number" and (.automation_sha | test("^[0-9a-f]{64}$")) and (.automation_runtime | test("^[0-9a-f]{64}$")))
+              ' "$RESUME_HISTORY_DIR/provenance.json" >/dev/null || fail "Resume provenance does not match this execution."
+            restored_resume_meta="$STATE_ARTIFACTS_DIR/trulyopen-state-after-round-$resume_from_round/metadata.json"
+            [[ -f "$restored_resume_meta" && ! -L "$restored_resume_meta" ]] || fail "Restored state metadata for resume round $resume_from_round is missing."
+            jq -e --slurpfile provenance "$RESUME_HISTORY_DIR/provenance.json" --argjson round "$resume_from_round" '
+              .head_sha == $provenance[0].head_sha and
+              .initial_candidate_sha == $provenance[0].initial_candidate_sha and
+              .audit_status == $provenance[0].audit_status and
+              .release_eligible == $provenance[0].release_eligible and
+              .exhausted == $provenance[0].exhausted and
+              .resume_run_id == $provenance[0].source_run_id and
+              .resume_from_round == $round
+            ' "$restored_resume_meta" >/dev/null || fail "Resume provenance disagrees with restored state metadata."
+            if (( resume_from_round > 0 )); then
+              states_root="$RESUME_HISTORY_DIR/states"
+              reports_root="$RESUME_HISTORY_DIR/reports"
+              [[ -d "$states_root" && ! -L "$states_root" ]] || fail "Resume history states directory is invalid."
+              [[ -d "$reports_root" && ! -L "$reports_root" ]] || fail "Resume history reports directory is invalid."
+              if find "$states_root" "$reports_root" -mindepth 1 ! -type d ! -type f -print -quit | grep -q .; then
+                fail "Resume history contains non-regular files."
+              fi
+              expected_state_names="$(for ((i=0; i<resume_from_round; i+=1)); do echo "trulyopen-state-after-round-$i"; done | sort)"
+              actual_state_names="$(LC_ALL=C find "$states_root" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
+              [[ "$actual_state_names" == "$expected_state_names" ]] || fail "Resume history state directories do not match resume_from_round."
+              expected_report_names="$(for ((i=1; i<=resume_from_round; i+=1)); do echo "trulyopen-audit-report-round-$i"; done | sort)"
+              actual_report_names="$(LC_ALL=C find "$reports_root" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
+              [[ "$actual_report_names" == "$expected_report_names" ]] || fail "Resume history report directories do not match resume_from_round."
+              for ((i=0; i<resume_from_round; i+=1)); do
+                src="$states_root/trulyopen-state-after-round-$i"
+                dst="$STATE_ARTIFACTS_DIR/trulyopen-state-after-round-$i"
+                [[ -d "$src" && ! -L "$src" ]] || fail "Resume history state round $i is invalid."
+                [[ ! -e "$dst" ]] || fail "Historical state artifact round $i conflicts with current run artifacts."
+                cp -R "$src" "$dst"
+              done
+              for ((i=1; i<=resume_from_round; i+=1)); do
+                src="$reports_root/trulyopen-audit-report-round-$i"
+                dst="$ROUND_REPORTS_DIR/trulyopen-audit-report-round-$i"
+                [[ -d "$src" && ! -L "$src" ]] || fail "Resume history report round $i is invalid."
+                [[ ! -e "$dst" ]] || fail "Historical report artifact round $i conflicts with current run artifacts."
+                cp -R "$src" "$dst"
+              done
+            fi
+            [[ -d "$STATE_ARTIFACTS_DIR/trulyopen-state-after-round-$resume_from_round" ]] || fail "Restored state artifact for resume round $resume_from_round is missing."
+          fi
 
           shopt -s nullglob
           state_dirs=("$STATE_ARTIFACTS_DIR"/trulyopen-state-after-round-*)
@@ -1766,23 +2534,38 @@ jobs:
             (( n <= final_from_dirs )) || fail "Sanitized report artifact exists for unexecuted round $n."
           done
 
-          declare -a executed_rounds=()
-          for ((n = 1; n <= 15; n += 1)); do
-            head_var="ROUND_${n}_HEAD"
-            head="${!head_var:-}"
-            if [[ -n "$head" ]]; then
-              [[ -n "${state_dir_for[$n]:-}" ]] || fail "Round $n produced outputs without a state artifact."
-              executed_rounds+=("$n")
-            else
-              [[ -z "${state_dir_for[$n]:-}" ]] || fail "State artifact for round $n exists without round outputs."
-            fi
-          done
-          (( ${#executed_rounds[@]} == final_from_dirs )) || fail "Executed round outputs do not match state artifacts."
-          for ((i = 1; i <= final_from_dirs; i += 1)); do
-            [[ "${executed_rounds[$((i - 1))]}" == "$i" ]] || fail "Executed audit rounds are not contiguous."
-          done
           final_round="$final_from_dirs"
           (( final_round >= 1 )) || fail "No independent audit round was executed."
+          (( final_round >= resume_from_round )) || fail "State chain ends before the resumed round."
+
+          declare -a executed_rounds=()
+          for ((n = 1; n <= 15; n += 1)); do
+            head_var="ROUND_${n}_HEAD"; head="${!head_var:-}"
+            audited_var="ROUND_${n}_AUDITED"; audited="${!audited_var:-}"
+            issues_var="ROUND_${n}_ISSUES"; issues_out="${!issues_var:-}"
+            status_var="ROUND_${n}_AUDIT_STATUS"; status_out="${!status_var:-}"
+            if (( n <= resume_from_round )); then
+              if [[ -n "$head" || -n "$audited" || -n "$issues_out" || -n "$status_out" ]]; then
+                fail "Historical round $n unexpectedly has current run job outputs."
+              fi
+              [[ -n "${state_dir_for[$n]:-}" ]] || fail "Historical state artifact for round $n is missing."
+            else
+              if [[ -n "$head" ]]; then
+                [[ -n "${state_dir_for[$n]:-}" ]] || fail "Round $n produced outputs without a state artifact."
+                executed_rounds+=("$n")
+              else
+                [[ -z "${state_dir_for[$n]:-}" ]] || fail "State artifact for round $n exists without round outputs."
+              fi
+            fi
+          done
+          if (( final_round > resume_from_round )); then
+            (( ${#executed_rounds[@]} == final_round - resume_from_round )) || fail "Executed round outputs do not match state artifacts."
+            for ((i = resume_from_round + 1; i <= final_round; i += 1)); do
+              [[ "${executed_rounds[$((i - resume_from_round - 1))]}" == "$i" ]] || fail "Executed audit rounds are not contiguous."
+            done
+          else
+            (( ${#executed_rounds[@]} == 0 )) || fail "No audit rounds should execute after a terminal resumed state."
+          fi
 
           prev_history="[]"
           for ((n = 0; n <= final_round; n += 1)); do
@@ -1798,8 +2581,21 @@ jobs:
               fail "State artifact round $n contains non-regular files."
             fi
 
+            allow_historical="false"
+            expected_clean=""
             if (( n == 0 )); then
               expected_head="$INITIAL_CANDIDATE_SHA"
+              expected_audited="$INITIAL_CANDIDATE_SHA"
+              expected_issues="false"
+              [[ -n "$RESUME_RUN_ID" ]] && allow_historical="true"
+            elif (( n <= resume_from_round )); then
+              allow_historical="true"
+              expected_head="$(jq -r '.head_sha // empty' "$dir/metadata.json" 2>/dev/null || true)"
+              expected_audited="$(jq -r '.audited_sha // empty' "$dir/metadata.json" 2>/dev/null || true)"
+              expected_issues="$(jq -r '.history[-1].issues_found' "$dir/loop-state.json" 2>/dev/null || true)"
+              [[ "$expected_head" =~ ^[0-9a-f]{40}$ ]] || fail "Historical round $n head SHA is invalid."
+              [[ "$expected_audited" =~ ^[0-9a-f]{40}$ ]] || fail "Historical round $n audited SHA is invalid."
+              [[ "$expected_issues" == "true" || "$expected_issues" == "false" ]] || fail "Historical round $n issues_found is invalid."
             else
               head_var="ROUND_${n}_HEAD"; expected_head="${!head_var:-}"
               audited_var="ROUND_${n}_AUDITED"; expected_audited="${!audited_var:-}"
@@ -1808,14 +2604,26 @@ jobs:
               pass_var="ROUND_${n}_PASSED"; expected_passed="${!pass_var:-}"
               clean_var="ROUND_${n}_CLEAN_ROUND"; expected_clean="${!clean_var:-}"
               rnds_var="ROUND_${n}_ROUNDS"; expected_rounds="${!rnds_var:-}"
+              status_var="ROUND_${n}_AUDIT_STATUS"; expected_status="${!status_var:-}"
+              release_var="ROUND_${n}_RELEASE_ELIGIBLE"; expected_release="${!release_var:-}"
+              exhausted_var="ROUND_${n}_EXHAUSTED"; expected_exhausted="${!exhausted_var:-}"
               [[ "$expected_head" =~ ^[0-9a-f]{40}$ ]] || fail "Round $n head output is invalid."
               [[ "$expected_audited" =~ ^[0-9a-f]{40}$ ]] || fail "Round $n audited output is invalid."
               [[ "$expected_issues" == "true" || "$expected_issues" == "false" ]] || fail "Round $n issues_found output is invalid."
               [[ "$expected_rounds" == "$n" ]] || fail "Round $n rounds_completed output is invalid."
+              [[ "$expected_status" =~ ^(in_progress|clean|exhausted)$ ]] || fail "Round $n audit_status output is invalid."
+              [[ "$expected_release" == "true" || "$expected_release" == "false" ]] || fail "Round $n release_eligible output is invalid."
+              [[ "$expected_exhausted" == "true" || "$expected_exhausted" == "false" ]] || fail "Round $n exhausted output is invalid."
               if (( n < final_round )); then
-                [[ "$expected_continue" == "true" && "$expected_passed" == "false" ]] || fail "Round $n must continue to the next round."
+                [[ "$expected_continue" == "true" && "$expected_passed" == "false" && "$expected_status" == "in_progress" && "$expected_release" == "false" && "$expected_exhausted" == "false" ]] || fail "Round $n must continue to the next round."
               else
-                [[ "$expected_continue" == "false" && "$expected_passed" == "true" ]] || fail "Final round $n did not pass."
+                [[ "$expected_continue" == "false" && "$expected_release" == "true" ]] || fail "Final round $n did not reach a releasable terminal state."
+                if [[ "$expected_issues" == "false" ]]; then
+                  [[ "$expected_status" == "clean" && "$expected_passed" == "true" && "$expected_exhausted" == "false" ]] || fail "Final clean round $n has inconsistent outputs."
+                  (( n >= TARGET_ROUNDS )) || fail "Clean final round is below the required target."
+                else
+                  [[ "$expected_status" == "exhausted" && "$expected_passed" == "false" && "$expected_exhausted" == "true" && "$n" == "$MAX_ROUNDS" && "$n" -ge "$TARGET_ROUNDS" ]] || fail "Final exhausted round $n has inconsistent outputs."
+                fi
               fi
               if [[ "$expected_issues" == "false" ]]; then
                 [[ "$expected_head" == "$expected_audited" ]] || fail "Clean round $n changed the candidate."
@@ -1837,7 +2645,8 @@ jobs:
               --automation-runtime "$EXPECTED_AUTOMATION_RUNTIME" \
               --upstream-tag "$UPSTREAM_TAG" \
               --upstream-base-sha "$UPSTREAM_BASE_SHA" \
-              --initial-sha "$INITIAL_CANDIDATE_SHA"
+              --initial-sha "$INITIAL_CANDIDATE_SHA" \
+              --allow-historical-automation "$allow_historical"
             node "$AUTOMATION_DIR/audit-gate.mjs" prune \
               --dir "$dir/audit-report" \
               --state "$dir/loop-state.json" \
@@ -1846,6 +2655,11 @@ jobs:
             [[ "$(jq -r '.rounds_completed' "$dir/loop-state.json")" == "$n" ]] || fail "State round $n counters disagree."
             [[ "$(jq -r '.round' "$dir/metadata.json")" == "$n" ]] || fail "Metadata round $n disagrees."
             [[ "$(jq -r '.head_sha' "$dir/metadata.json")" == "$expected_head" ]] || fail "Metadata head SHA disagrees for round $n."
+            state_status="$(jq -r '.audit_status // (if .passed then "clean" else (if .stopped then "exhausted" else "in_progress" end) end)' "$dir/loop-state.json")"
+            if (( n < final_round )); then
+              [[ "$(jq -r '.stopped' "$dir/loop-state.json")" == "false" ]] || fail "Round $n state is terminal before the final round."
+              [[ "$state_status" == "in_progress" ]] || fail "Round $n state status must be in_progress."
+            fi
             if (( n == 0 )); then
               [[ "$(jq -c '.history' "$dir/loop-state.json")" == "[]" ]] || fail "Initial state history must be empty."
               [[ "$(jq -r '.audited_sha' "$dir/metadata.json")" == "$expected_head" ]] || fail "Initial metadata audited SHA is invalid."
@@ -1857,6 +2671,11 @@ jobs:
               [[ "$(jq -r '.history[-1].audited_sha' "$dir/loop-state.json")" == "$expected_audited" ]] || fail "State audited SHA disagrees for round $n."
               [[ "$(jq -r '.history[-1].issues_found' "$dir/loop-state.json")" == "$expected_issues" ]] || fail "State issues_found disagrees for round $n."
               jq -e --argjson prev "$prev_history" '.history[0:($prev|length)] == $prev' "$dir/loop-state.json" >/dev/null || fail "State history is not contiguous at round $n."
+              if (( n <= resume_from_round )); then
+                expected_clean=""
+                if [[ "$expected_issues" == "false" ]]; then expected_clean="$n"; fi
+                [[ "$(jq -r '.clean_round // ""' "$dir/loop-state.json")" == "$expected_clean" ]] || fail "Historical round $n clean_round disagrees."
+              fi
             fi
 
             bundle_heads="$(git bundle list-heads "$dir/candidate.bundle")"
@@ -1864,6 +2683,13 @@ jobs:
               fail "Candidate bundle head disagrees with round $n head ${expected_head}."
             fi
 
+            if [[ -n "$RESUME_RUN_ID" ]] && (( n <= resume_from_round )); then
+              jq -e --argjson i "$n" --slurpfile meta "$dir/metadata.json" '
+                .source_rounds[$i].round == $i and
+                .source_rounds[$i].automation_sha == $meta[0].automation_sha and
+                .source_rounds[$i].automation_runtime == $meta[0].automation_runtime
+              ' "$RESUME_HISTORY_DIR/provenance.json" >/dev/null || fail "Resume provenance automation hashes disagree at round $n."
+            fi
             if (( n >= 1 )); then
               report_dir="${report_dir_for[$n]}"
               diff -r "$report_dir" "$dir/audit-report/round-$n" >/dev/null || fail "Sanitized report artifact for round $n disagrees with state artifact."
@@ -1872,8 +2698,12 @@ jobs:
           done
 
           final_dir="${state_dir_for[$final_round]}"
-          final_head_var="ROUND_${final_round}_HEAD"
-          final_head="${!final_head_var:-}"
+          if (( final_round > resume_from_round )); then
+            final_head_var="ROUND_${final_round}_HEAD"
+            final_head="${!final_head_var:-}"
+          else
+            final_head="$(jq -r '.last_head_sha // empty' "$final_dir/loop-state.json" 2>/dev/null || true)"
+          fi
           [[ "$final_head" =~ ^[0-9a-f]{40}$ ]] || fail "Final source SHA is invalid."
 
           rm -rf "$FINAL_DIR"
@@ -1881,6 +2711,7 @@ jobs:
           cp "$final_dir/loop-state.json" "$FINAL_DIR/loop-state.json"
           cp "$final_dir/candidate.bundle" "$FINAL_DIR/candidate.bundle"
           cp -R "$final_dir/audit-report" "$FINAL_DIR/audit-report"
+          cp "$final_dir/metadata.json" "$FINAL_DIR/metadata.json"
           if find "$FINAL_DIR" -type l -print -quit | grep -q .; then
             fail "Final artifacts unexpectedly contain a symlink."
           fi
@@ -1900,31 +2731,60 @@ jobs:
           gate_audited="$(sed -n 's/^audited_sha=//p' "$gate_output")"
           gate_rounds="$(sed -n 's/^rounds_completed=//p' "$gate_output")"
           gate_clean="$(sed -n 's/^clean_round=//p' "$gate_output")"
+          gate_status="$(sed -n 's/^audit_status=//p' "$gate_output")"
+          gate_release="$(sed -n 's/^release_eligible=//p' "$gate_output")"
+          gate_exhausted="$(sed -n 's/^exhausted=//p' "$gate_output")"
+          gate_max="$(sed -n 's/^audit_max_rounds=//p' "$gate_output")"
+          gate_target="$(sed -n 's/^audit_target_rounds=//p' "$gate_output")"
           [[ "$gate_audited" == "$final_head" ]] || fail "Final gate audited SHA disagrees with final source SHA."
           [[ "$gate_rounds" == "$final_round" ]] || fail "Final gate rounds disagree with completed rounds."
-          [[ "$gate_clean" == "$final_round" ]] || fail "Final gate clean round disagrees with completed rounds."
+          [[ "$gate_release" == "true" ]] || fail "Final gate state is not release eligible."
+          [[ "$gate_max" == "$MAX_ROUNDS" && "$gate_target" == "$TARGET_ROUNDS" ]] || fail "Final gate target/max rounds disagree."
+          if [[ "$gate_status" == "clean" ]]; then
+            [[ "$gate_clean" == "$final_round" && "$gate_exhausted" == "false" ]] || fail "Final clean gate outputs are inconsistent."
+          elif [[ "$gate_status" == "exhausted" ]]; then
+            [[ "$gate_clean" == "" && "$gate_exhausted" == "true" ]] || fail "Final exhausted gate outputs are inconsistent."
+            [[ "$final_round" == "$MAX_ROUNDS" && "$final_round" -ge "$TARGET_ROUNDS" ]] || fail "Exhausted final round did not reach target/max limits."
+          else
+            fail "Final gate audit_status is invalid."
+          fi
+          [[ "$(jq -r '.audit_status' "$FINAL_DIR/metadata.json")" == "$gate_status" ]] || fail "Final metadata audit_status disagrees with final gate."
+          [[ "$(jq -r '.release_eligible' "$FINAL_DIR/metadata.json")" == "true" ]] || fail "Final metadata is not release eligible."
+          [[ "$(jq -r '.exhausted' "$FINAL_DIR/metadata.json")" == "$gate_exhausted" ]] || fail "Final metadata exhausted flag disagrees with final gate."
 
           actual_tree_after="$(cd "$AUTOMATION_DIR" && sha256sum "${files_list[@]}" | sha256sum | awk '{print $1}')"
           [[ "$actual_tree_after" == "$EXPECTED_AUTOMATION_SHA" ]] || fail "Automation files changed during finalization."
 
-          if [[ "$SKIP_AGENT" == "true" ]]; then
-            mode="existing ref"
-          elif [[ -n "$REUSE_SHA" ]]; then
-            mode="reused verified commit"
-          else
-            mode="agent"
-          fi
-          if [[ "$mode" == "agent" || "$final_head" != "$INITIAL_CANDIDATE_SHA" ]]; then
+          if [[ -n "$RESUME_RUN_ID" ]]; then
+            mode="resumed run"
             candidate="true"
           else
-            candidate="false"
+            if [[ "$SKIP_AGENT" == "true" ]]; then
+              mode="existing ref"
+            elif [[ -n "$REUSE_SHA" ]]; then
+              mode="reused verified commit"
+            else
+              mode="agent"
+            fi
+            if [[ "$mode" == "agent" || "$final_head" != "$INITIAL_CANDIDATE_SHA" ]]; then
+              candidate="true"
+            else
+              candidate="false"
+            fi
           fi
 
           {
             echo "source_sha=${final_head}"
             echo "audit_sha=${final_head}"
             echo "audit_rounds_completed=${final_round}"
-            echo "audit_clean_round=${final_round}"
+            echo "audit_clean_round=${gate_clean}"
+            echo "audit_status=${gate_status}"
+            echo "release_eligible=true"
+            echo "exhausted=${gate_exhausted}"
+            echo "audit_max_rounds=${MAX_ROUNDS}"
+            echo "audit_target_rounds=${TARGET_ROUNDS}"
+            echo "resume_run_id=${RESUME_RUN_ID}"
+            echo "resume_from_round=${resume_from_round}"
             echo "candidate=${candidate}"
             echo "automation_sha=${EXPECTED_AUTOMATION_SHA}"
             echo "automation_runtime=${EXPECTED_AUTOMATION_RUNTIME}"
@@ -1938,7 +2798,11 @@ jobs:
             echo "- Candidate commit: ${final_head}"
             echo "- Audited commit: ${final_head}"
             echo "- Audit rounds completed: ${final_round}"
-            echo "- Last clean audit round: ${final_round}"
+            echo "- Audit status: ${gate_status}"
+            echo "- Exhausted at max rounds: ${gate_exhausted}"
+            echo "- Last clean audit round: ${gate_clean:-none}"
+            echo "- Resume source run: ${RESUME_RUN_ID:-none}"
+            echo "- Resume from round: ${resume_from_round}"
             echo "- Automation tree: ${EXPECTED_AUTOMATION_SHA}"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -1947,6 +2811,14 @@ jobs:
         with:
           name: trulyopen-audit-report
           path: ${{ runner.temp }}/trulyopen-final/audit-report
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload final audit metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trulyopen-final-metadata
+          path: ${{ runner.temp }}/trulyopen-final/metadata.json
           if-no-files-found: error
           retention-days: 30
 
@@ -1960,8 +2832,8 @@ jobs:
 
   verify_candidate:
     name: Verify candidate in clean checkout
-    needs: [resolve, prepare, finalize_audit]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success'
+    needs: [resolve, audit_context, finalize_audit]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -1995,6 +2867,11 @@ jobs:
           AUDITED_SHA: ${{ needs.finalize_audit.outputs.audit_sha }}
           AUDIT_ROUNDS_COMPLETED: ${{ needs.finalize_audit.outputs.audit_rounds_completed }}
           AUDIT_CLEAN_ROUND: ${{ needs.finalize_audit.outputs.audit_clean_round }}
+          AUDIT_STATUS: ${{ needs.finalize_audit.outputs.audit_status }}
+          RELEASE_ELIGIBLE: ${{ needs.finalize_audit.outputs.release_eligible }}
+          EXHAUSTED: ${{ needs.finalize_audit.outputs.exhausted }}
+          AUDIT_MAX_ROUNDS: ${{ needs.finalize_audit.outputs.audit_max_rounds }}
+          AUDIT_TARGET_ROUNDS: ${{ needs.finalize_audit.outputs.audit_target_rounds }}
         run: |
           set -euo pipefail
           if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then
@@ -2005,8 +2882,30 @@ jobs:
             echo "::error::At least 5 independent audit rounds are required; got ${AUDIT_ROUNDS_COMPLETED:-0}."
             exit 1
           fi
-          if [[ "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
-            echo "::error::Final audit round ${AUDIT_ROUNDS_COMPLETED} was not the clean round (${AUDIT_CLEAN_ROUND:-none})."
+          if [[ ! "${AUDIT_TARGET_ROUNDS:-}" =~ ^[0-9]+$ || ! "${AUDIT_MAX_ROUNDS:-}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid audit target/max round outputs."
+            exit 1
+          fi
+          if (( AUDIT_ROUNDS_COMPLETED < AUDIT_TARGET_ROUNDS )); then
+            echo "::error::At least ${AUDIT_TARGET_ROUNDS} independent audit rounds are required; got ${AUDIT_ROUNDS_COMPLETED}."
+            exit 1
+          fi
+          if [[ "${RELEASE_ELIGIBLE:-}" != "true" ]]; then
+            echo "::error::Final audit state is not release eligible."
+            exit 1
+          fi
+          if [[ "${AUDIT_STATUS:-}" == "clean" ]]; then
+            if [[ "${EXHAUSTED:-}" != "false" || "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
+              echo "::error::Final clean audit status is inconsistent."
+              exit 1
+            fi
+          elif [[ "${AUDIT_STATUS:-}" == "exhausted" ]]; then
+            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then
+              echo "::error::Final exhausted audit status is inconsistent."
+              exit 1
+            fi
+          else
+            echo "::error::Final audit status is invalid."
             exit 1
           fi
           actual="$(cd "$RUNNER_TEMP/trulyopen" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs | sha256sum | awk '{print $1}')"
@@ -2174,8 +3073,8 @@ jobs:
 
   push_source:
     name: Push verified trulyopen branch
-    needs: [resolve, prepare, finalize_audit, verify_candidate]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.verify_candidate.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, verify_candidate]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.verify_candidate.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -2198,6 +3097,11 @@ jobs:
           AUDITED_SHA: ${{ needs.finalize_audit.outputs.audit_sha }}
           AUDIT_ROUNDS_COMPLETED: ${{ needs.finalize_audit.outputs.audit_rounds_completed }}
           AUDIT_CLEAN_ROUND: ${{ needs.finalize_audit.outputs.audit_clean_round }}
+          AUDIT_STATUS: ${{ needs.finalize_audit.outputs.audit_status }}
+          RELEASE_ELIGIBLE: ${{ needs.finalize_audit.outputs.release_eligible }}
+          EXHAUSTED: ${{ needs.finalize_audit.outputs.exhausted }}
+          AUDIT_MAX_ROUNDS: ${{ needs.finalize_audit.outputs.audit_max_rounds }}
+          AUDIT_TARGET_ROUNDS: ${{ needs.finalize_audit.outputs.audit_target_rounds }}
           UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
         run: |
           set -euo pipefail
@@ -2209,8 +3113,30 @@ jobs:
             echo "::error::Refusing to push without at least 5 completed audit rounds."
             exit 1
           fi
-          if [[ "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
-            echo "::error::Refusing to push without a clean final audit round."
+          if [[ ! "${AUDIT_TARGET_ROUNDS:-}" =~ ^[0-9]+$ || ! "${AUDIT_MAX_ROUNDS:-}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Refusing to push with invalid audit target/max round outputs."
+            exit 1
+          fi
+          if (( AUDIT_ROUNDS_COMPLETED < AUDIT_TARGET_ROUNDS )); then
+            echo "::error::Refusing to push without the required target audit rounds."
+            exit 1
+          fi
+          if [[ "${RELEASE_ELIGIBLE:-}" != "true" ]]; then
+            echo "::error::Refusing to push an audit state that is not release eligible."
+            exit 1
+          fi
+          if [[ "${AUDIT_STATUS:-}" == "clean" ]]; then
+            if [[ "${EXHAUSTED:-}" != "false" || "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
+              echo "::error::Refusing to push with inconsistent clean audit outputs."
+              exit 1
+            fi
+          elif [[ "${AUDIT_STATUS:-}" == "exhausted" ]]; then
+            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then
+              echo "::error::Refusing to push with inconsistent exhausted audit outputs."
+              exit 1
+            fi
+          else
+            echo "::error::Refusing to push an invalid final audit status."
             exit 1
           fi
           export GIT_TERMINAL_PROMPT=0
@@ -2281,8 +3207,8 @@ jobs:
 
   build_bundle:
     name: Build JS bundle
-    needs: [resolve, prepare, finalize_audit, verify_candidate, push_source]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.verify_candidate.result == 'success' && needs.push_source.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, verify_candidate, push_source]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.verify_candidate.result == 'success' && needs.push_source.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -2298,6 +3224,11 @@ jobs:
           AUDITED_SHA: ${{ needs.finalize_audit.outputs.audit_sha }}
           AUDIT_ROUNDS_COMPLETED: ${{ needs.finalize_audit.outputs.audit_rounds_completed }}
           AUDIT_CLEAN_ROUND: ${{ needs.finalize_audit.outputs.audit_clean_round }}
+          AUDIT_STATUS: ${{ needs.finalize_audit.outputs.audit_status }}
+          RELEASE_ELIGIBLE: ${{ needs.finalize_audit.outputs.release_eligible }}
+          EXHAUSTED: ${{ needs.finalize_audit.outputs.exhausted }}
+          AUDIT_MAX_ROUNDS: ${{ needs.finalize_audit.outputs.audit_max_rounds }}
+          AUDIT_TARGET_ROUNDS: ${{ needs.finalize_audit.outputs.audit_target_rounds }}
         run: |
           set -euo pipefail
           if [[ -z "${AUDITED_SHA:-}" || "${AUDITED_SHA}" != "${SOURCE_SHA}" ]]; then
@@ -2308,8 +3239,30 @@ jobs:
             echo "::error::Refusing to build before at least 5 audit rounds complete."
             exit 1
           fi
-          if [[ "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
-            echo "::error::Refusing to build without a clean final audit round."
+          if [[ ! "${AUDIT_TARGET_ROUNDS:-}" =~ ^[0-9]+$ || ! "${AUDIT_MAX_ROUNDS:-}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Refusing to build with invalid audit target/max round outputs."
+            exit 1
+          fi
+          if (( AUDIT_ROUNDS_COMPLETED < AUDIT_TARGET_ROUNDS )); then
+            echo "::error::Refusing to build before the required target audit rounds complete."
+            exit 1
+          fi
+          if [[ "${RELEASE_ELIGIBLE:-}" != "true" ]]; then
+            echo "::error::Refusing to build an audit state that is not release eligible."
+            exit 1
+          fi
+          if [[ "${AUDIT_STATUS:-}" == "clean" ]]; then
+            if [[ "${EXHAUSTED:-}" != "false" || "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
+              echo "::error::Refusing to build with inconsistent clean audit outputs."
+              exit 1
+            fi
+          elif [[ "${AUDIT_STATUS:-}" == "exhausted" ]]; then
+            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then
+              echo "::error::Refusing to build with inconsistent exhausted audit outputs."
+              exit 1
+            fi
+          else
+            echo "::error::Refusing to build an invalid final audit status."
             exit 1
           fi
           export GIT_TERMINAL_PROMPT=0
@@ -2454,8 +3407,8 @@ jobs:
 
   desktop_mac_arm64:
     name: Desktop macOS arm64
-    needs: [resolve, prepare, finalize_audit, build_bundle]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, build_bundle]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -2480,8 +3433,8 @@ jobs:
 
   desktop_mac_x64:
     name: Desktop macOS x64
-    needs: [resolve, prepare, finalize_audit, build_bundle]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, build_bundle]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -2505,8 +3458,8 @@ jobs:
 
   desktop_linux_x64:
     name: Desktop Linux x64
-    needs: [resolve, prepare, finalize_audit, build_bundle]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, build_bundle]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -2531,8 +3484,8 @@ jobs:
 
   desktop_linux_arm64:
     name: Desktop Linux arm64
-    needs: [resolve, prepare, finalize_audit, build_bundle]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, build_bundle]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -2556,8 +3509,8 @@ jobs:
 
   desktop_win_x64:
     name: Desktop Windows x64
-    needs: [resolve, prepare, finalize_audit, build_bundle]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, build_bundle]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -2582,8 +3535,8 @@ jobs:
 
   desktop_win_arm64:
     name: Desktop Windows arm64
-    needs: [resolve, prepare, finalize_audit, build_bundle]
-    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    needs: [resolve, audit_context, finalize_audit, build_bundle]
+    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -2611,7 +3564,7 @@ jobs:
     needs:
       [
         resolve,
-        prepare,
+        audit_context,
         finalize_audit,
         verify_candidate,
         push_source,
@@ -2625,7 +3578,7 @@ jobs:
       ]
     if: >-
       !failure() && !cancelled() &&
-      needs.prepare.result == 'success' &&
+      needs.audit_context.result == 'success' &&
       needs.finalize_audit.result == 'success' &&
       needs.verify_candidate.result == 'success' &&
       needs.push_source.result == 'success' &&
@@ -2671,6 +3624,11 @@ jobs:
           AUDITED_SHA: ${{ needs.finalize_audit.outputs.audit_sha }}
           AUDIT_ROUNDS_COMPLETED: ${{ needs.finalize_audit.outputs.audit_rounds_completed }}
           AUDIT_CLEAN_ROUND: ${{ needs.finalize_audit.outputs.audit_clean_round }}
+          AUDIT_STATUS: ${{ needs.finalize_audit.outputs.audit_status }}
+          RELEASE_ELIGIBLE: ${{ needs.finalize_audit.outputs.release_eligible }}
+          EXHAUSTED: ${{ needs.finalize_audit.outputs.exhausted }}
+          AUDIT_MAX_ROUNDS: ${{ needs.finalize_audit.outputs.audit_max_rounds }}
+          AUDIT_TARGET_ROUNDS: ${{ needs.finalize_audit.outputs.audit_target_rounds }}
           AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
           EXPECTED_AUTOMATION_SHA: ${{ needs.finalize_audit.outputs.automation_sha }}
         run: |
@@ -2683,8 +3641,30 @@ jobs:
             echo "::error::Publishing blocked: need at least 5 completed audit rounds."
             exit 1
           fi
-          if [[ "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
-            echo "::error::Publishing blocked: final audit round was not clean."
+          if [[ ! "${AUDIT_TARGET_ROUNDS:-}" =~ ^[0-9]+$ || ! "${AUDIT_MAX_ROUNDS:-}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Publishing blocked: invalid audit target/max round outputs."
+            exit 1
+          fi
+          if (( AUDIT_ROUNDS_COMPLETED < AUDIT_TARGET_ROUNDS )); then
+            echo "::error::Publishing blocked: need at least ${AUDIT_TARGET_ROUNDS} completed audit rounds."
+            exit 1
+          fi
+          if [[ "${RELEASE_ELIGIBLE:-}" != "true" ]]; then
+            echo "::error::Publishing blocked: final audit state is not release eligible."
+            exit 1
+          fi
+          if [[ "${AUDIT_STATUS:-}" == "clean" ]]; then
+            if [[ "${EXHAUSTED:-}" != "false" || "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then
+              echo "::error::Publishing blocked: final clean audit outputs are inconsistent."
+              exit 1
+            fi
+          elif [[ "${AUDIT_STATUS:-}" == "exhausted" ]]; then
+            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then
+              echo "::error::Publishing blocked: final exhausted audit outputs are inconsistent."
+              exit 1
+            fi
+          else
+            echo "::error::Publishing blocked: invalid final audit status."
             exit 1
           fi
           actual="$(cd "$AUTOMATION_DIR" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs | sha256sum | awk '{print $1}')"
@@ -2974,6 +3954,8 @@ jobs:
       [
         resolve,
         prepare,
+        resume,
+        audit_context,
         audit_round_1,
         audit_round_2,
         audit_round_3,

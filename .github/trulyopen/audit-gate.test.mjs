@@ -378,35 +378,57 @@ NodeTest.test(
   },
 );
 
-NodeTest.test("exceeding the configured maximum without a clean round fails closed", () => {
-  let state = null;
-  let previous = SHA_A;
-  for (let round = 1; round <= 6; round += 1) {
-    const next = String(round + 1)
-      .repeat(40)
-      .slice(0, 40);
-    const result = recordRound(state, {
-      target: 5,
-      max: 6,
-      round,
-      auditedSha: previous,
-      head: next,
-      issuesFound: true,
-    });
-    state = result.state;
-    previous = next;
-    if (round < 6) {
-      NodeAssert.equal(result.continueLoop, true);
+NodeTest.test(
+  "reaching maximum rounds with real findings produces a releasable exhausted terminal",
+  () => {
+    let state = null;
+    let previous = SHA_A;
+    for (let round = 1; round <= 6; round += 1) {
+      const next = String(round + 1)
+        .repeat(40)
+        .slice(0, 40);
+      const result = recordRound(state, {
+        target: 5,
+        max: 6,
+        round,
+        auditedSha: previous,
+        head: next,
+        issuesFound: true,
+      });
+      state = result.state;
+      previous = next;
       NodeAssert.equal(result.error, undefined);
-    } else {
-      NodeAssert.equal(result.continueLoop, false);
-      NodeAssert.match(result.error, /no clean audit round after 6 rounds/);
-      NodeAssert.equal(result.state.stopped, true);
-      NodeAssert.equal(result.state.passed, false);
-      NodeAssert.ok(finalGate(result.state, previous).length > 0);
+      if (round < 6) {
+        NodeAssert.equal(result.continueLoop, true);
+        NodeAssert.equal(state.audit_status, "in_progress");
+        NodeAssert.equal(state.exhausted, false);
+        NodeAssert.equal(state.release_eligible, false);
+      } else {
+        NodeAssert.equal(result.continueLoop, false);
+        NodeAssert.equal(state.stopped, true);
+        NodeAssert.equal(state.passed, false);
+        NodeAssert.equal(state.exhausted, true);
+        NodeAssert.equal(state.audit_status, "exhausted");
+        NodeAssert.equal(state.release_eligible, true);
+        NodeAssert.equal(state.clean_round, null);
+        NodeAssert.equal(state.clean_sha, null);
+        NodeAssert.equal(state.last_round_clean, false);
+        NodeAssert.deepEqual(finalGate(state, previous), []);
+        NodeAssert.ok(finalGate(state, SHA_A).some((error) => error.includes("head SHA")));
+        NodeAssert.ok(
+          finalGate({ ...state, audit_status: "clean" }, previous).some((error) =>
+            error.includes("terminal"),
+          ),
+        );
+        NodeAssert.ok(
+          finalGate({ ...state, exhausted: false }, previous).some((error) =>
+            error.includes("terminal"),
+          ),
+        );
+      }
     }
-  }
-});
+  },
+);
 
 NodeTest.test("sanitize scrubs environment assignments and accepts the report", () => {
   const scratch = makeTemp();
@@ -1455,5 +1477,834 @@ NodeTest.test(
       NodeFS.readFileSync(NodePath.join(roundDir, "summary.json"), "utf8"),
     );
     NodeAssert.equal(summary.issues_found, true);
+  },
+);
+
+const runGit = (cwd, args) => {
+  const result = NodeChildProcess.spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  NodeAssert.equal(result.status, 0, result.stderr || result.stdout);
+  return result.stdout.trim();
+};
+
+const writeDiagnostics = (roundDir, round, sha) => {
+  const now = "2027-01-01T00:00:00Z";
+  writeJson(NodePath.join(roundDir, "diagnostics.json"), {
+    round,
+    candidate_sha: sha,
+    generated_at: now,
+    all_succeeded: true,
+    dimensions: DIMENSIONS.map((dimension) => ({
+      dimension,
+      started_at: now,
+      ended_at: now,
+      duration_seconds: 1,
+      exit_code: 0,
+      timed_out: false,
+      status: "ok",
+      category: "ok",
+    })),
+  });
+};
+
+const buildResumeFixture = ({
+  scratch,
+  target = 5,
+  max = 10,
+  specs = [true, false],
+  automation = ["1".repeat(64), "2".repeat(64)],
+  legacy = true,
+}) => {
+  const repo = NodePath.join(scratch, "git-repo");
+  NodeFS.mkdirSync(repo, { recursive: true });
+  runGit(repo, ["init", "-q"]);
+  runGit(repo, ["config", "user.email", "a@b"]);
+  runGit(repo, ["config", "user.name", "a"]);
+  NodeFS.mkdirSync(NodePath.join(repo, "src"));
+  NodeFS.writeFileSync(NodePath.join(repo, "src/x"), "base\n");
+  runGit(repo, ["add", "."]);
+  runGit(repo, ["commit", "-qm", "base"]);
+  const baseSha = runGit(repo, ["rev-parse", "HEAD"]);
+  NodeFS.writeFileSync(NodePath.join(repo, "src/x"), "initial\n");
+  runGit(repo, ["commit", "-qam", "initial"]);
+  const initialSha = runGit(repo, ["rev-parse", "HEAD"]);
+  const bundleFor = (round, sha) => {
+    const ref = `refs/heads/state-${round}`;
+    runGit(repo, ["update-ref", ref, sha]);
+    const bundle = NodePath.join(scratch, `bundle-${round}.bundle`);
+    runGit(repo, ["bundle", "create", bundle, ref]);
+    return bundle;
+  };
+  const statesRoot = NodePath.join(scratch, "source-states");
+  const reportsRoot = NodePath.join(scratch, "source-reports");
+  const cumulative = NodePath.join(scratch, "source-cumulative");
+  NodeFS.mkdirSync(statesRoot, { recursive: true });
+  NodeFS.mkdirSync(reportsRoot, { recursive: true });
+  NodeFS.mkdirSync(cumulative, { recursive: true });
+  const stateFile = NodePath.join(scratch, "source-state.json");
+  NodeAssert.equal(
+    runCli(["init-state", "--state", stateFile, "--target", String(target), "--max", String(max)])
+      .status,
+    0,
+  );
+  const state0 = initialState(target, max);
+  const metadataFor = (round, head, audited, state) => ({
+    round,
+    target,
+    max,
+    upstream_tag: "v0.1.18",
+    upstream_base_sha: baseSha,
+    initial_candidate_sha: initialSha,
+    head_sha: head,
+    audited_sha: audited,
+    automation_sha: automation[0],
+    automation_runtime: automation[1],
+    ...(legacy
+      ? {}
+      : {
+          audit_status: state.audit_status,
+          release_eligible: state.release_eligible,
+          exhausted: state.exhausted,
+          resume_run_id: "",
+          resume_from_round: 0,
+        }),
+  });
+  const writeArtifactState = (round, stateObj, bundlePath, metadata) => {
+    const dir = NodePath.join(statesRoot, `trulyopen-state-after-round-${round}`);
+    NodeFS.mkdirSync(NodePath.join(dir, "audit-report"), { recursive: true });
+    for (const entry of NodeFS.readdirSync(cumulative)) {
+      if (entry.startsWith("round-")) {
+        NodeFS.cpSync(NodePath.join(cumulative, entry), NodePath.join(dir, "audit-report", entry), {
+          recursive: true,
+        });
+      }
+    }
+    const artifactState = structuredClone(stateObj);
+    if (legacy) {
+      delete artifactState.exhausted;
+      delete artifactState.audit_status;
+      delete artifactState.release_eligible;
+      delete artifactState.resumes;
+      artifactState.history = artifactState.history.map((entry) => {
+        delete entry.automation_sha;
+        delete entry.automation_runtime;
+        return entry;
+      });
+    }
+    writeJson(NodePath.join(dir, "loop-state.json"), artifactState);
+    writeJson(NodePath.join(dir, "audit-report/index.json"), artifactState);
+    NodeFS.copyFileSync(bundlePath, NodePath.join(dir, "candidate.bundle"));
+    writeJson(NodePath.join(dir, "metadata.json"), metadata);
+  };
+  writeJson(stateFile, state0);
+  writeArtifactState(
+    0,
+    state0,
+    bundleFor(0, initialSha),
+    metadataFor(0, initialSha, initialSha, state0),
+  );
+  let previousHead = initialSha;
+  for (let round = 1; round <= specs.length; round += 1) {
+    const issues = specs[round - 1];
+    const auditedSha = previousHead;
+    if (issues) {
+      NodeFS.writeFileSync(NodePath.join(repo, "src/x"), `fix-${round}\n`);
+      runGit(repo, ["commit", "-qam", `fix ${round}`]);
+      previousHead = runGit(repo, ["rev-parse", "HEAD"]);
+    }
+    const head = previousHead;
+    const roundRoot = NodePath.join(cumulative, `round-${round}`);
+    NodeFS.mkdirSync(roundRoot, { recursive: true });
+    for (const dimension of DIMENSIONS) {
+      writeJson(
+        NodePath.join(roundRoot, `report-${dimension}.json`),
+        makeReport({
+          round,
+          dimension,
+          sha: auditedSha,
+          status: issues && dimension === "B" ? "issues_found" : "clean",
+          findings:
+            issues && dimension === "B"
+              ? [
+                  {
+                    severity: "high",
+                    status: "real",
+                    summary: "Real issue",
+                    evidence: "src/x:1",
+                    fix: "Fix",
+                  },
+                ]
+              : [
+                  {
+                    severity: "low",
+                    status: "retained",
+                    summary: "Allowed",
+                    evidence: "docs/user/telemetry.md:1",
+                    justification: "Explicit local diagnostic export.",
+                  },
+                ],
+        }),
+      );
+    }
+    writeDiagnostics(roundRoot, round, auditedSha);
+    const evalOut = NodePath.join(scratch, `eval-${round}.out`);
+    const evalResult = runCli([
+      "evaluate",
+      "--report-dir",
+      roundRoot,
+      "--sha",
+      auditedSha,
+      "--round",
+      String(round),
+      "--findings-out",
+      NodePath.join(scratch, `findings-${round}.md`),
+      "--summary-dir",
+      roundRoot,
+      "--github-output",
+      evalOut,
+    ]);
+    NodeAssert.equal(evalResult.status, 0, evalResult.stderr);
+    const repairFile = NodePath.join(scratch, "repair-files.txt");
+    NodeFS.writeFileSync(repairFile, "src/x\n");
+    const recordOut = NodePath.join(scratch, `record-${round}.out`);
+    const recordResult = runCli([
+      "record-round",
+      "--state",
+      stateFile,
+      "--round",
+      String(round),
+      "--target",
+      String(target),
+      "--max",
+      String(max),
+      "--audited-sha",
+      auditedSha,
+      "--head",
+      head,
+      "--issues",
+      issues ? "true" : "false",
+      "--report-dir",
+      cumulative,
+      "--repair-files",
+      repairFile,
+      "--automation-sha",
+      automation[0],
+      "--automation-runtime",
+      automation[1],
+      "--github-output",
+      recordOut,
+    ]);
+    NodeAssert.equal(recordResult.status, 0, recordResult.stderr);
+    const state = JSON.parse(NodeFS.readFileSync(stateFile, "utf8"));
+    writeArtifactState(
+      round,
+      state,
+      bundleFor(round, head),
+      metadataFor(round, head, auditedSha, state),
+    );
+    NodeFS.cpSync(roundRoot, NodePath.join(reportsRoot, `trulyopen-audit-report-round-${round}`), {
+      recursive: true,
+    });
+  }
+  return { repo, baseSha, initialSha, statesRoot, reportsRoot, stateFile, cumulative };
+};
+
+NodeTest.test(
+  "resume-validate restores the highest contiguous legacy artifact chain and preserves historical automation hashes",
+  () => {
+    const scratch = makeTemp();
+    const fixture = buildResumeFixture({
+      scratch,
+      specs: [true, false],
+      legacy: true,
+    });
+    const stateOut = NodePath.join(scratch, "state-out");
+    const historyOut = NodePath.join(scratch, "history-out");
+    const githubOutput = NodePath.join(scratch, "resume.out");
+    const currentSha = "a".repeat(64);
+    const currentRuntime = "b".repeat(64);
+    const result = runCli([
+      "resume-validate",
+      "--source-state-dir",
+      fixture.statesRoot,
+      "--source-report-dir",
+      fixture.reportsRoot,
+      "--state-out",
+      stateOut,
+      "--history-out",
+      historyOut,
+      "--github-output",
+      githubOutput,
+      "--run-id",
+      "123456",
+      "--upstream-tag",
+      "v0.1.18",
+      "--release-tag",
+      "v0.1.18",
+      "--upstream-base-sha",
+      fixture.baseSha,
+      "--target",
+      "5",
+      "--max",
+      "10",
+      "--automation-sha",
+      currentSha,
+      "--automation-runtime",
+      currentRuntime,
+    ]);
+    NodeAssert.equal(result.status, 0, result.stderr);
+    const out = Object.fromEntries(
+      NodeFS.readFileSync(githubOutput, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.split(/=(.*)/s).slice(0, 2)),
+    );
+    NodeAssert.equal(out.resume_from_round, "2");
+    NodeAssert.equal(out.continue, "true");
+    NodeAssert.equal(out.release_eligible, "false");
+    NodeAssert.equal(out.initial_candidate_sha, fixture.initialSha);
+    NodeAssert.match(out.resume_head_sha, /^[0-9a-f]{40}$/);
+    const restoredState = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(stateOut, "loop-state.json"), "utf8"),
+    );
+    const restoredMeta = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(stateOut, "metadata.json"), "utf8"),
+    );
+    NodeAssert.equal(restoredState.history.length, 2);
+    NodeAssert.equal(restoredState.resumes.length, 1);
+    NodeAssert.equal(restoredState.resumes[0].run_id, "123456");
+    NodeAssert.equal(restoredState.resumes[0].from_round, 2);
+    NodeAssert.equal(restoredMeta.automation_sha, "1".repeat(64));
+    NodeAssert.equal(restoredMeta.automation_runtime, "2".repeat(64));
+    NodeAssert.equal(restoredMeta.audit_status, "in_progress");
+    NodeAssert.equal(restoredMeta.release_eligible, false);
+    NodeAssert.equal(restoredMeta.resume_run_id, "123456");
+    NodeAssert.equal(restoredMeta.resume_from_round, 2);
+    NodeAssert.equal(restoredMeta.exhausted, false);
+    const history = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(historyOut, "provenance.json"), "utf8"),
+    );
+    NodeAssert.equal(history.source_run_id, "123456");
+    NodeAssert.equal(history.from_round, 2);
+    NodeAssert.equal(history.automation_sha_current, currentSha);
+    NodeAssert.equal(history.source_rounds.length, 3);
+    NodeAssert.deepEqual(NodeFS.readdirSync(NodePath.join(historyOut, "states")).sort(), [
+      "trulyopen-state-after-round-0",
+      "trulyopen-state-after-round-1",
+    ]);
+    NodeAssert.deepEqual(NodeFS.readdirSync(NodePath.join(historyOut, "reports")).sort(), [
+      "trulyopen-audit-report-round-1",
+      "trulyopen-audit-report-round-2",
+    ]);
+    // Restored historical metadata is rejected by strict current-hash validation but accepted with the historical flag.
+    const strict = runCli([
+      "validate-state",
+      "--state",
+      NodePath.join(stateOut, "loop-state.json"),
+      "--metadata",
+      NodePath.join(stateOut, "metadata.json"),
+      "--expected-round",
+      "2",
+      "--expected-head",
+      out.resume_head_sha,
+      "--target",
+      "5",
+      "--max",
+      "10",
+      "--automation-sha",
+      currentSha,
+      "--automation-runtime",
+      currentRuntime,
+      "--upstream-tag",
+      "v0.1.18",
+      "--upstream-base-sha",
+      fixture.baseSha,
+      "--initial-sha",
+      fixture.initialSha,
+    ]);
+    NodeAssert.notEqual(strict.status, 0);
+    const historical = runCli([
+      "validate-state",
+      "--state",
+      NodePath.join(stateOut, "loop-state.json"),
+      "--metadata",
+      NodePath.join(stateOut, "metadata.json"),
+      "--expected-round",
+      "2",
+      "--expected-head",
+      out.resume_head_sha,
+      "--target",
+      "5",
+      "--max",
+      "10",
+      "--automation-sha",
+      currentSha,
+      "--automation-runtime",
+      currentRuntime,
+      "--upstream-tag",
+      "v0.1.18",
+      "--upstream-base-sha",
+      fixture.baseSha,
+      "--initial-sha",
+      fixture.initialSha,
+      "--allow-historical-automation",
+      "true",
+    ]);
+    NodeAssert.equal(historical.status, 0, historical.stderr);
+  },
+);
+
+NodeTest.test(
+  "resume-validate rejects missing, corrupt, incompatible, and tampered resume artifacts",
+  () => {
+    const cases = [
+      [
+        "missing-report",
+        (f) =>
+          NodeFS.rmSync(NodePath.join(f.reportsRoot, "trulyopen-audit-report-round-1"), {
+            recursive: true,
+            force: true,
+          }),
+      ],
+      [
+        "missing-state",
+        (f) =>
+          NodeFS.rmSync(NodePath.join(f.statesRoot, "trulyopen-state-after-round-0"), {
+            recursive: true,
+            force: true,
+          }),
+      ],
+      [
+        "corrupt-report",
+        (f) =>
+          writeJson(
+            NodePath.join(f.reportsRoot, "trulyopen-audit-report-round-1/report-A.json"),
+            makeReport({ round: 1, dimension: "A", sha: "f".repeat(40) }),
+          ),
+      ],
+      [
+        "corrupt-metadata",
+        (f) => {
+          const p = NodePath.join(f.statesRoot, "trulyopen-state-after-round-2/metadata.json");
+          const m = JSON.parse(NodeFS.readFileSync(p, "utf8"));
+          m.upstream_tag = "v9.9.9";
+          writeJson(p, m);
+        },
+      ],
+      [
+        "symlink",
+        (f) =>
+          NodeFS.symlinkSync(
+            NodePath.join(f.statesRoot, "trulyopen-state-after-round-1/metadata.json"),
+            NodePath.join(f.statesRoot, "trulyopen-state-after-round-2/link.json"),
+          ),
+      ],
+      [
+        "bad-bundle",
+        (f) =>
+          NodeFS.writeFileSync(
+            NodePath.join(f.statesRoot, "trulyopen-state-after-round-2/candidate.bundle"),
+            "not a bundle",
+          ),
+      ],
+    ];
+    for (const [label, mutate] of cases) {
+      const scratch = makeTemp();
+      const fixture = buildResumeFixture({ scratch, specs: [true, false], legacy: true });
+      mutate(fixture);
+      const result = runCli([
+        "resume-validate",
+        "--source-state-dir",
+        fixture.statesRoot,
+        "--source-report-dir",
+        fixture.reportsRoot,
+        "--state-out",
+        NodePath.join(scratch, "state-out"),
+        "--history-out",
+        NodePath.join(scratch, "history-out"),
+        "--github-output",
+        NodePath.join(scratch, "resume.out"),
+        "--run-id",
+        "123456",
+        "--upstream-tag",
+        "v0.1.18",
+        "--release-tag",
+        "v0.1.18",
+        "--upstream-base-sha",
+        label === "incompatible-base" ? "f".repeat(40) : fixture.baseSha,
+        "--target",
+        "5",
+        "--max",
+        "10",
+        "--automation-sha",
+        "a".repeat(64),
+        "--automation-runtime",
+        "b".repeat(64),
+      ]);
+      NodeAssert.notEqual(result.status, 0, `${label} unexpectedly succeeded`);
+    }
+    // Incompatible base checks happen against metadata; also reject invalid run IDs and tag inputs.
+    const scratch = makeTemp();
+    const fixture = buildResumeFixture({ scratch, specs: [false], legacy: true });
+    for (const overrides of [
+      { "--run-id": "../123" },
+      { "--upstream-tag": "v0.1.18;rm" },
+      { "--upstream-base-sha": "f".repeat(40) },
+    ]) {
+      const args = [
+        "resume-validate",
+        "--source-state-dir",
+        fixture.statesRoot,
+        "--source-report-dir",
+        fixture.reportsRoot,
+        "--state-out",
+        NodePath.join(scratch, "state-out"),
+        "--history-out",
+        NodePath.join(scratch, "history-out"),
+        "--run-id",
+        "123456",
+        "--upstream-tag",
+        "v0.1.18",
+        "--release-tag",
+        "v0.1.18",
+        "--upstream-base-sha",
+        fixture.baseSha,
+        "--target",
+        "5",
+        "--max",
+        "10",
+        "--automation-sha",
+        "a".repeat(64),
+        "--automation-runtime",
+        "b".repeat(64),
+      ];
+      for (const [key, value] of Object.entries(overrides)) {
+        const index = args.indexOf(key);
+        if (index === -1) args.push(key, value);
+        else args[index + 1] = value;
+      }
+      NodeAssert.notEqual(runCli(args).status, 0);
+    }
+  },
+);
+
+NodeTest.test(
+  "existing round histories stay valid across mixed historical and current automation hashes",
+  () => {
+    const scratch = makeTemp();
+    const fixture = buildResumeFixture({ scratch, specs: [true, false], legacy: true });
+    const stateOut = NodePath.join(scratch, "state-out");
+    const historyOut = NodePath.join(scratch, "history-out");
+    const output = NodePath.join(scratch, "resume.out");
+    NodeAssert.equal(
+      runCli([
+        "resume-validate",
+        "--source-state-dir",
+        fixture.statesRoot,
+        "--source-report-dir",
+        fixture.reportsRoot,
+        "--state-out",
+        stateOut,
+        "--history-out",
+        historyOut,
+        "--github-output",
+        output,
+        "--run-id",
+        "123456",
+        "--upstream-tag",
+        "v0.1.18",
+        "--release-tag",
+        "v0.1.18",
+        "--upstream-base-sha",
+        fixture.baseSha,
+        "--target",
+        "5",
+        "--max",
+        "10",
+        "--automation-sha",
+        "a".repeat(64),
+        "--automation-runtime",
+        "b".repeat(64),
+      ]).status,
+      0,
+    );
+    const restored = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(stateOut, "loop-state.json"), "utf8"),
+    );
+    const head = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(stateOut, "metadata.json"), "utf8"),
+    ).head_sha;
+    let state = restored;
+    for (let round = 3; round <= 5; round += 1) {
+      state = recordRound(state, {
+        target: 5,
+        max: 10,
+        round,
+        auditedSha: head,
+        head,
+        issuesFound: false,
+        automationSha: "a".repeat(64),
+        automationRuntime: "b".repeat(64),
+      }).state;
+    }
+    NodeAssert.equal(state.history.length, 5);
+    NodeAssert.equal(state.history[0].automation_sha, undefined);
+    NodeAssert.equal(state.history[4].automation_sha, "a".repeat(64));
+    NodeAssert.equal(state.resumes[0].run_id, "123456");
+    NodeAssert.deepEqual(finalGate(state, head), []);
+    NodeAssert.ok(
+      state.history.some((entry) => entry.automation_sha !== undefined) &&
+        state.history.some((entry) => entry.automation_sha === undefined),
+    );
+  },
+);
+
+NodeTest.test("resume-validate merges a source run's resume history for chained resumes", () => {
+  const scratch = makeTemp();
+  const fixture = buildResumeFixture({ scratch, specs: [true, false], legacy: true });
+  const firstState = NodePath.join(scratch, "first-state-out");
+  const firstHistory = NodePath.join(scratch, "first-history-out");
+  const firstOutput = NodePath.join(scratch, "first.out");
+  const automationA = ["c".repeat(64), "d".repeat(64)];
+  NodeAssert.equal(
+    runCli([
+      "resume-validate",
+      "--source-state-dir",
+      fixture.statesRoot,
+      "--source-report-dir",
+      fixture.reportsRoot,
+      "--state-out",
+      firstState,
+      "--history-out",
+      firstHistory,
+      "--github-output",
+      firstOutput,
+      "--run-id",
+      "123456",
+      "--upstream-tag",
+      "v0.1.18",
+      "--release-tag",
+      "v0.1.18",
+      "--upstream-base-sha",
+      fixture.baseSha,
+      "--target",
+      "5",
+      "--max",
+      "10",
+      "--automation-sha",
+      automationA[0],
+      "--automation-runtime",
+      automationA[1],
+    ]).status,
+    0,
+  );
+  const secondStateRoot = NodePath.join(scratch, "second-source-states");
+  const secondReportRoot = NodePath.join(scratch, "second-source-reports");
+  const secondHistoryRoot = NodePath.join(scratch, "second-source-history");
+  NodeFS.mkdirSync(secondStateRoot, { recursive: true });
+  NodeFS.mkdirSync(secondReportRoot, { recursive: true });
+  NodeFS.cpSync(firstState, NodePath.join(secondStateRoot, "trulyopen-state-after-round-2"), {
+    recursive: true,
+  });
+  NodeFS.cpSync(firstHistory, secondHistoryRoot, { recursive: true });
+  const stateOut = NodePath.join(scratch, "second-state-out");
+  const historyOut = NodePath.join(scratch, "second-history-out");
+  const output = NodePath.join(scratch, "second.out");
+  const automationB = ["e".repeat(64), "f".repeat(64)];
+  const result = runCli([
+    "resume-validate",
+    "--source-state-dir",
+    secondStateRoot,
+    "--source-report-dir",
+    secondReportRoot,
+    "--source-history-dir",
+    secondHistoryRoot,
+    "--state-out",
+    stateOut,
+    "--history-out",
+    historyOut,
+    "--github-output",
+    output,
+    "--run-id",
+    "654321",
+    "--upstream-tag",
+    "v0.1.18",
+    "--release-tag",
+    "v0.1.18",
+    "--upstream-base-sha",
+    fixture.baseSha,
+    "--target",
+    "5",
+    "--max",
+    "10",
+    "--automation-sha",
+    automationB[0],
+    "--automation-runtime",
+    automationB[1],
+  ]);
+  NodeAssert.equal(result.status, 0, result.stderr);
+  const restored = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(stateOut, "loop-state.json"), "utf8"),
+  );
+  NodeAssert.equal(restored.resumes.length, 2);
+  NodeAssert.equal(restored.resumes[0].run_id, "123456");
+  NodeAssert.equal(restored.resumes[1].run_id, "654321");
+  NodeAssert.equal(restored.resumes[1].from_round, 2);
+  const restoredMeta = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(stateOut, "metadata.json"), "utf8"),
+  );
+  NodeAssert.equal(restoredMeta.resume_run_id, "654321");
+  NodeAssert.equal(restoredMeta.resume_from_round, 2);
+  NodeAssert.equal(restoredMeta.automation_sha, "1".repeat(64));
+  const provenance = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(historyOut, "provenance.json"), "utf8"),
+  );
+  NodeAssert.equal(provenance.source_run_id, "654321");
+  NodeAssert.equal(provenance.from_round, 2);
+  NodeAssert.equal(provenance.source_rounds.length, 3);
+  NodeAssert.ok(provenance.source_rounds.every((entry) => entry.automation_sha === "1".repeat(64)));
+
+  const tamper = (label, mutate) => {
+    const scratchCase = makeTemp();
+    const source = NodePath.join(scratchCase, "second-source-history");
+    NodeFS.cpSync(secondHistoryRoot, source, { recursive: true });
+    const states = NodePath.join(scratchCase, "second-source-states");
+    NodeFS.mkdirSync(states, { recursive: true });
+    NodeFS.cpSync(firstState, NodePath.join(states, "trulyopen-state-after-round-2"), {
+      recursive: true,
+    });
+    const reports = NodePath.join(scratchCase, "second-source-reports");
+    NodeFS.mkdirSync(reports, { recursive: true });
+    mutate({ source, states, reports });
+    const res = runCli([
+      "resume-validate",
+      "--source-state-dir",
+      states,
+      "--source-report-dir",
+      reports,
+      "--source-history-dir",
+      source,
+      "--state-out",
+      NodePath.join(scratchCase, "state-out"),
+      "--history-out",
+      NodePath.join(scratchCase, "history-out"),
+      "--github-output",
+      NodePath.join(scratchCase, "out"),
+      "--run-id",
+      "654321",
+      "--upstream-tag",
+      "v0.1.18",
+      "--release-tag",
+      "v0.1.18",
+      "--upstream-base-sha",
+      fixture.baseSha,
+      "--target",
+      "5",
+      "--max",
+      "10",
+      "--automation-sha",
+      automationB[0],
+      "--automation-runtime",
+      automationB[1],
+    ]);
+    NodeAssert.notEqual(res.status, 0, `${label} unexpectedly succeeded`);
+  };
+
+  tamper("wrong source run", ({ source }) => {
+    const p = NodePath.join(source, "provenance.json");
+    const parsed = JSON.parse(NodeFS.readFileSync(p, "utf8"));
+    parsed.source_run_id = "999999";
+    writeJson(p, parsed);
+  });
+  tamper("history automation mismatch", ({ source }) => {
+    const p = NodePath.join(source, "provenance.json");
+    const parsed = JSON.parse(NodeFS.readFileSync(p, "utf8"));
+    parsed.source_rounds[1].automation_sha = "9".repeat(64);
+    writeJson(p, parsed);
+  });
+  tamper("missing history state", ({ source }) => {
+    NodeFS.rmSync(NodePath.join(source, "states", "trulyopen-state-after-round-1"), {
+      recursive: true,
+      force: true,
+    });
+  });
+  tamper("history symlink", ({ source }) => {
+    NodeFS.symlinkSync(
+      NodePath.join(source, "provenance.json"),
+      NodePath.join(source, "states", "link"),
+    );
+  });
+  tamper("conflicting source state", ({ states }) => {
+    NodeFS.cpSync(
+      NodePath.join(states, "trulyopen-state-after-round-2"),
+      NodePath.join(states, "trulyopen-state-after-round-0"),
+      { recursive: true },
+    );
+  });
+  tamper("missing restored state", ({ states }) => {
+    NodeFS.rmSync(NodePath.join(states, "trulyopen-state-after-round-2"), { recursive: true });
+  });
+});
+
+NodeTest.test(
+  "finalGate accepts legacy clean states and rejects inconsistent exhausted terminals",
+  () => {
+    let clean = null;
+    let previous = SHA_A;
+    for (let round = 1; round <= 5; round += 1) {
+      const next = String(round + 1)
+        .repeat(40)
+        .slice(0, 40);
+      const issuesFound = round < 5;
+      const result = recordRound(clean, {
+        target: 5,
+        max: 10,
+        round,
+        auditedSha: previous,
+        head: issuesFound ? next : previous,
+        issuesFound,
+      });
+      clean = result.state;
+      if (issuesFound) previous = next;
+    }
+    NodeAssert.deepEqual(finalGate(clean, previous), []);
+    const legacy = structuredClone(clean);
+    delete legacy.exhausted;
+    delete legacy.audit_status;
+    delete legacy.release_eligible;
+    delete legacy.resumes;
+    for (const entry of legacy.history) {
+      delete entry.automation_sha;
+      delete entry.automation_runtime;
+    }
+    NodeAssert.deepEqual(finalGate(legacy, previous), []);
+    NodeAssert.ok(finalGate({ ...legacy, audit_status: "in_progress" }, previous).length > 0);
+
+    let exhausted = null;
+    previous = SHA_A;
+    for (let round = 1; round <= 6; round += 1) {
+      const next = String(round + 2)
+        .repeat(40)
+        .slice(0, 40);
+      const result = recordRound(exhausted, {
+        target: 5,
+        max: 6,
+        round,
+        auditedSha: previous,
+        head: next,
+        issuesFound: true,
+      });
+      exhausted = result.state;
+      previous = next;
+    }
+    NodeAssert.deepEqual(finalGate(exhausted, previous), []);
+    NodeAssert.ok(finalGate({ ...exhausted, clean_round: 6 }, previous).length > 0);
+    NodeAssert.ok(finalGate({ ...exhausted, clean_sha: previous }, previous).length > 0);
+    NodeAssert.ok(finalGate({ ...exhausted, rounds_completed: 5 }, previous).length > 0);
+    NodeAssert.ok(finalGate({ ...exhausted, max: 7 }, previous).length > 0);
+    const incomplete = structuredClone(exhausted);
+    delete incomplete.release_eligible;
+    NodeAssert.ok(
+      finalGate(incomplete, previous).some((error) => error.includes("terminal status")),
+    );
   },
 );

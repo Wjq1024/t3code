@@ -53,6 +53,11 @@ on:
         description: "Automation runtime digest including agent config"
         required: true
         type: string
+      allow_historical_automation:
+        description: "Whether the previous state artifact may carry a historical automation hash"
+        required: false
+        default: "false"
+        type: string
     secrets:
       TRULYOPEN_AGENT_API_KEY:
         required: true
@@ -76,8 +81,17 @@ on:
         description: "Total completed audit rounds"
         value: ${{ jobs.round.outputs.rounds_completed }}
       passed:
-        description: "Whether the audit loop passed"
+        description: "Whether the audit loop passed cleanly"
         value: ${{ jobs.round.outputs.passed }}
+      exhausted:
+        description: "Whether the audit loop stopped at max rounds with real findings"
+        value: ${{ jobs.round.outputs.exhausted }}
+      audit_status:
+        description: "Terminal or in-progress audit status"
+        value: ${{ jobs.round.outputs.audit_status }}
+      release_eligible:
+        description: "Whether the audit state is eligible for downstream release"
+        value: ${{ jobs.round.outputs.release_eligible }}
 
 permissions:
   actions: read
@@ -102,6 +116,9 @@ jobs:
       clean_round: ${{ steps.finalize.outputs.clean_round }}
       rounds_completed: ${{ steps.finalize.outputs.rounds_completed }}
       passed: ${{ steps.finalize.outputs.passed }}
+      exhausted: ${{ steps.finalize.outputs.exhausted }}
+      audit_status: ${{ steps.finalize.outputs.audit_status }}
+      release_eligible: ${{ steps.finalize.outputs.release_eligible }}
     steps:
       - name: Checkout automation files
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -230,10 +247,12 @@ jobs:
           MAX_ROUNDS: ${{ inputs.max_rounds }}
           AUTOMATION_SHA: ${{ inputs.automation_sha }}
           AUTOMATION_RUNTIME: ${{ inputs.automation_runtime }}
+          ALLOW_HISTORICAL_AUTOMATION: ${{ inputs.allow_historical_automation }}
         run: |
           set -euo pipefail
           [[ "$ROUND" =~ ^([1-9]|1[0-5])$ ]] || { echo "::error::Invalid round number: $ROUND"; exit 1; }
           [[ "$TARGET_ROUNDS" =~ ^[0-9]+$ && "$MAX_ROUNDS" =~ ^[0-9]+$ ]] || { echo "::error::Invalid target/max rounds."; exit 1; }
+          [[ "$ALLOW_HISTORICAL_AUTOMATION" == "true" || "$ALLOW_HISTORICAL_AUTOMATION" == "false" ]] || { echo "::error::Invalid allow_historical_automation."; exit 1; }
           prev_round=$((ROUND - 1))
           files_tree="$(cd "$AUTOMATION_DIR" && sha256sum verify.mjs verify-repo.sh DE-TELEMETRY.md trulyopen-release.yml trulyopen-audit-round.yml AUDIT.md audit-gate.mjs verify-workflow.mjs audit-gate.test.mjs verify-workflow.test.mjs scan-telemetry.mjs README.md package-lifecycle-guard.mjs | sha256sum | awk '{print $1}')"
           [[ "$files_tree" == "$AUTOMATION_SHA" ]] || { echo "::error::Automation files were modified during the run."; exit 1; }
@@ -252,7 +271,7 @@ jobs:
             [[ -f "$file" && ! -L "$file" ]] || { echo "::error::State artifact file is missing or not regular: $file"; exit 1; }
           done
           [[ -d "$STATE_IN/audit-report" && ! -L "$STATE_IN/audit-report" ]]
-          node "$AUTOMATION_DIR/audit-gate.mjs" validate-state --state "$STATE_IN/loop-state.json" --metadata "$STATE_IN/metadata.json" --expected-round "$prev_round" --expected-head "$PREVIOUS_HEAD_SHA" --target "$TARGET_ROUNDS" --max "$MAX_ROUNDS" --automation-sha "$AUTOMATION_SHA" --automation-runtime "$AUTOMATION_RUNTIME" --upstream-tag "$UPSTREAM_TAG" --upstream-base-sha "$UPSTREAM_BASE_SHA" --initial-sha "$INITIAL_CANDIDATE_SHA"
+          node "$AUTOMATION_DIR/audit-gate.mjs" validate-state --state "$STATE_IN/loop-state.json" --metadata "$STATE_IN/metadata.json" --expected-round "$prev_round" --expected-head "$PREVIOUS_HEAD_SHA" --target "$TARGET_ROUNDS" --max "$MAX_ROUNDS" --automation-sha "$AUTOMATION_SHA" --automation-runtime "$AUTOMATION_RUNTIME" --upstream-tag "$UPSTREAM_TAG" --upstream-base-sha "$UPSTREAM_BASE_SHA" --initial-sha "$INITIAL_CANDIDATE_SHA" --allow-historical-automation "$ALLOW_HISTORICAL_AUTOMATION"
           node "$AUTOMATION_DIR/audit-gate.mjs" prune --dir "$STATE_IN/audit-report" --state "$STATE_IN/loop-state.json" --fail-on-removed true
           if [[ -n "$(git status --porcelain)" ]]; then
             echo "::error::Candidate checkout is not clean."
@@ -938,6 +957,8 @@ jobs:
           LD_PRELOAD: ""
           AUTOMATION_DIR: ${{ runner.temp }}/trulyopen
           EXPECTED_AUTOMATION_SHA: ${{ steps.automation_hash.outputs.runtime }}
+          AUTOMATION_TREE: ${{ steps.automation_hash.outputs.tree }}
+          AUTOMATION_RUNTIME: ${{ steps.automation_hash.outputs.runtime }}
           AUDIT_ROUNDS_TARGET: ${{ inputs.target_rounds }}
           AUDIT_ROUNDS_MAX: ${{ inputs.max_rounds }}
         run: |
@@ -950,7 +971,7 @@ jobs:
             exit 1
           fi
           head="$(git rev-parse HEAD)"
-          node "$AUTOMATION_DIR/audit-gate.mjs" record-round --state "$AUTOMATION_DIR/loop-state.json" --round "${ROUND}" --target "${AUDIT_ROUNDS_TARGET}" --max "${AUDIT_ROUNDS_MAX}" --audited-sha "${{ steps.audit.outputs.sha }}" --head "$head" --issues "${{ steps.validate.outputs.issues_found }}" --report-dir "$AUTOMATION_DIR/audit-report" --repair-files "$AUTOMATION_DIR/rounds/round-${ROUND}/repaired-files.txt" --github-output "$GITHUB_OUTPUT"
+          node "$AUTOMATION_DIR/audit-gate.mjs" record-round --state "$AUTOMATION_DIR/loop-state.json" --round "${ROUND}" --target "${AUDIT_ROUNDS_TARGET}" --max "${AUDIT_ROUNDS_MAX}" --audited-sha "${{ steps.audit.outputs.sha }}" --head "$head" --issues "${{ steps.validate.outputs.issues_found }}" --report-dir "$AUTOMATION_DIR/audit-report" --repair-files "$AUTOMATION_DIR/rounds/round-${ROUND}/repaired-files.txt" --automation-sha "$AUTOMATION_TREE" --automation-runtime "$AUTOMATION_RUNTIME" --github-output "$GITHUB_OUTPUT"
           head="$(git rev-parse HEAD)"
           audited="${{ steps.audit.outputs.sha }}"
           issues="${{ steps.validate.outputs.issues_found }}"
@@ -1036,11 +1057,23 @@ jobs:
           fi
           cp "$AUTOMATION_DIR/candidate.bundle" "$STATE_OUT/candidate.bundle"
           cp -R "$AUTOMATION_DIR/audit-report/." "$STATE_OUT/audit-report/"
+          audit_status="$(jq -r '.audit_status' "$STATE_OUT/loop-state.json")"
+          release_eligible="$(jq -r '.release_eligible' "$STATE_OUT/loop-state.json")"
+          exhausted="$(jq -r '.exhausted' "$STATE_OUT/loop-state.json")"
+          resume_run_id="$(jq -r 'if ((.resumes // []) | length) > 0 then .resumes[-1].run_id else "" end' "$STATE_OUT/loop-state.json")"
+          resume_from_round="$(jq -r 'if ((.resumes // []) | length) > 0 then .resumes[-1].from_round else 0 end' "$STATE_OUT/loop-state.json")"
+          [[ "$audit_status" == "in_progress" || "$audit_status" == "clean" || "$audit_status" == "exhausted" ]] || { echo "::error::Invalid audit_status in state."; exit 1; }
+          [[ "$release_eligible" == "true" || "$release_eligible" == "false" ]] || { echo "::error::Invalid release_eligible in state."; exit 1; }
+          [[ "$exhausted" == "true" || "$exhausted" == "false" ]] || { echo "::error::Invalid exhausted flag in state."; exit 1; }
+          [[ "$resume_run_id" =~ ^([1-9][0-9]{0,19})?$ ]] || { echo "::error::Invalid resume_run_id in state."; exit 1; }
+          [[ "$resume_from_round" =~ ^([0-9]|1[0-5])$ ]] || { echo "::error::Invalid resume_from_round in state."; exit 1; }
           jq -n --argjson round "$ROUND" --argjson target "$AUDIT_ROUNDS_TARGET" --argjson max "$AUDIT_ROUNDS_MAX" \
             --arg upstream_tag "$UPSTREAM_TAG" --arg upstream_base_sha "$UPSTREAM_BASE_SHA" \
             --arg initial_candidate_sha "$INITIAL_CANDIDATE_SHA" --arg head_sha "$HEAD_SHA" --arg audited_sha "$AUDITED_SHA" \
             --arg automation_sha "$AUTOMATION_TREE" --arg automation_runtime "$AUTOMATION_RUNTIME" \
-            '{round:$round,target:$target,max:$max,upstream_tag:$upstream_tag,upstream_base_sha:$upstream_base_sha,initial_candidate_sha:$initial_candidate_sha,head_sha:$head_sha,audited_sha:$audited_sha,automation_sha:$automation_sha,automation_runtime:$automation_runtime}' \
+            --arg audit_status "$audit_status" --argjson release_eligible "$release_eligible" --argjson exhausted "$exhausted" \
+            --arg resume_run_id "$resume_run_id" --argjson resume_from_round "$resume_from_round" \
+            '{round:$round,target:$target,max:$max,upstream_tag:$upstream_tag,upstream_base_sha:$upstream_base_sha,initial_candidate_sha:$initial_candidate_sha,head_sha:$head_sha,audited_sha:$audited_sha,automation_sha:$automation_sha,automation_runtime:$automation_runtime,audit_status:$audit_status,release_eligible:$release_eligible,exhausted:$exhausted,resume_run_id:$resume_run_id,resume_from_round:$resume_from_round}' \
             > "$STATE_OUT/metadata.json"
           if find "$STATE_OUT" -type l -print -quit | grep -q .; then
             echo "::error::Round state artifact contains a symlink."

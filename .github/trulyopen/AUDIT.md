@@ -107,7 +107,13 @@ clean push and askpass, `publish` scan/asset/checksum/draft/tag/retry behavior, 
 failure recovery and trusted failure-issue filtering, report directory cleanup/prune/sanitization,
 and concurrency/timeouts. Confirm that at least 5 rounds and four A/B/C/D dimensions cannot be
 bypassed by `skip_agent`, `force`, extra commits, invalid reports, report path pre-population, or
-shortened input.
+shortened input. Confirm `resume_run_id` restores only validated contiguous artifacts from a
+completed run of this repository's `trulyopen-release.yml`, preserves historical automation
+hashes while new rounds use current automation, supports chained resume history, and never
+silently falls back to a fresh run. Confirm max-round real findings are accepted only as an
+explicit `exhausted` terminal state (with consistent `release_eligible`/`audit_status`/
+`exhausted` fields), while report, verification, infrastructure, and incomplete-state failures
+remain fail-closed.
 
 ### D — Verification gates, task spec and docs consistency
 

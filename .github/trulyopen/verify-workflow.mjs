@@ -171,6 +171,7 @@ export function validateRoundWorkflowText(text) {
     "initial_candidate_sha",
     "automation_sha",
     "automation_runtime",
+    "allow_historical_automation",
   ]) {
     requirePattern(
       errors,
@@ -193,6 +194,9 @@ export function validateRoundWorkflowText(text) {
     "clean_round",
     "rounds_completed",
     "passed",
+    "exhausted",
+    "audit_status",
+    "release_eligible",
   ]) {
     requirePattern(
       errors,
@@ -241,6 +245,9 @@ export function validateRoundWorkflowText(text) {
     "clean_round",
     "rounds_completed",
     "passed",
+    "exhausted",
+    "audit_status",
+    "release_eligible",
   ]) {
     requirePattern(
       errors,
@@ -388,6 +395,18 @@ export function validateRoundWorkflowText(text) {
     /cp "\$STATE_IN\/loop-state\.json" "\$AUTOMATION_DIR\/loop-state\.json"/,
   );
   requireHiddenFlagCheck(errors, "audit round validate_state", validateState);
+  requirePattern(
+    errors,
+    "audit round validate_state must pass allow_historical_automation to the gate",
+    validateState,
+    /ALLOW_HISTORICAL_AUTOMATION:\s*\$\{\{\s*inputs\.allow_historical_automation\s*\}\}/,
+  );
+  requirePattern(
+    errors,
+    "audit round validate_state must pass --allow-historical-automation to validate-state",
+    validateState,
+    /--allow-historical-automation "\$ALLOW_HISTORICAL_AUTOMATION"/,
+  );
 
   const configure = stepById(round, "configure");
   for (const tool of ["question", "websearch", "webfetch"]) {
@@ -816,6 +835,13 @@ export function validateRoundWorkflowText(text) {
   );
   requirePattern(
     errors,
+    "audit round finalize must record its automation hashes",
+    finalizeRound,
+    /--automation-sha "\$AUTOMATION_TREE" --automation-runtime "\$AUTOMATION_RUNTIME"/,
+  );
+
+  requirePattern(
+    errors,
     "audit round finalize must use the repair files path",
     finalizeRound,
     /--repair-files "\$AUTOMATION_DIR\/rounds\/round-\$\{ROUND\}\/repaired-files\.txt"/,
@@ -888,6 +914,11 @@ export function validateRoundWorkflowText(text) {
     "--expected-round",
     "--expected-head",
     "git bundle list-heads",
+    "audit_status",
+    "release_eligible",
+    "exhausted",
+    "resume_run_id",
+    "resume_from_round",
   ]) {
     if (!packageState.includes(marker))
       errors.push(`audit round package_state is missing ${marker}`);
@@ -1162,6 +1193,36 @@ export function validateWorkflowText(text, roundText) {
   ) {
     errors.push("resolve failure-issue skip check must require trusted author and run marker");
   }
+  requirePattern(
+    errors,
+    "resume_run_id workflow input is missing",
+    text,
+    /^      resume_run_id:\s*$/m,
+  );
+  requirePattern(
+    errors,
+    "resume_run_id workflow input must default to empty string",
+    text,
+    /^      resume_run_id:\s*\n(?:        [^\n]*\n){1,8}?        default:\s*["']{2}\s*$/m,
+  );
+  requirePattern(
+    errors,
+    "resolve must expose resume_run_id output",
+    text,
+    /resume_run_id:\s*\$\{\{\s*steps\.resolve\.outputs\.resume_run_id\s*\}\}/,
+  );
+  requirePattern(
+    errors,
+    "resolve must receive RESUME_RUN_ID_INPUT",
+    text,
+    /RESUME_RUN_ID_INPUT:\s*\$\{\{\s*inputs\.resume_run_id\s*\}\}/,
+  );
+  requirePattern(
+    errors,
+    "resolve must validate resume_run_id as a numeric run id",
+    text,
+    /\[\[ ! "\$resume_run_id" =~ \^\[1-9\]\[0-9\]\{0,19\}\$ \]\]/,
+  );
 
   const prepare = jobBlock(text, "prepare");
   if (!prepare) errors.push("prepare job is missing");
@@ -1184,6 +1245,12 @@ export function validateWorkflowText(text, roundText) {
       "prepare job must not expose the agent secret at job level",
       prepareHead,
       /TRULYOPEN_AGENT_API_KEY/,
+    );
+    requirePattern(
+      errors,
+      "prepare job must be skipped when resume_run_id is provided",
+      prepareHead,
+      /if:\s*needs\.resolve\.outputs\.should_run == 'true' && needs\.resolve\.outputs\.resume_run_id == ''/,
     );
     const prepareTimeout = /timeout-minutes:\s*(\d+)/.exec(prepareHead);
     if (!prepareTimeout || Number(prepareTimeout[1]) > 360)
@@ -1322,6 +1389,17 @@ export function validateWorkflowText(text, roundText) {
       packageInitial,
       /EXPECTED_AUTOMATION_RUNTIME|AUTOMATION_TREE/,
     );
+    for (const marker of [
+      "audit_status",
+      "release_eligible",
+      "exhausted",
+      "resume_run_id",
+      "resume_from_round",
+    ]) {
+      if (!packageInitial.includes(marker)) {
+        errors.push(`prepare initial metadata is missing ${marker}`);
+      }
+    }
     requirePattern(
       errors,
       "prepare must upload the initial audit state artifact",
@@ -1438,6 +1516,316 @@ export function validateWorkflowText(text, roundText) {
     }
   }
 
+  const resume = jobBlock(text, "resume");
+  if (!resume) errors.push("resume job is missing");
+  if (resume) {
+    const resumeHead = resume.split("    steps:")[0];
+    requirePattern(
+      errors,
+      "resume job must only run for resume_run_id",
+      resumeHead,
+      /if:\s*needs\.resolve\.outputs\.should_run == 'true' && needs\.resolve\.outputs\.resume_run_id != ''/,
+    );
+    requirePattern(
+      errors,
+      "resume job must have contents: read only",
+      resumeHead,
+      /permissions:\s*\n      actions:\s*read\s*\n      contents:\s*read/,
+    );
+    forbidPattern(
+      errors,
+      "resume job must not have contents: write",
+      resumeHead,
+      /contents:\s*write/,
+    );
+    forbidPattern(
+      errors,
+      "resume job must not receive the agent secret",
+      resume,
+      /TRULYOPEN_AGENT_API_KEY:\s*\$\{\{|secrets\.TRULYOPEN_AGENT_API_KEY/,
+    );
+    for (const output of [
+      "continue",
+      "initial_candidate_sha",
+      "upstream_base_sha",
+      "automation_sha",
+      "automation_runtime",
+      "resume_run_id",
+      "resume_from_round",
+      "resume_head_sha",
+      "release_eligible",
+      "audit_status",
+      "exhausted",
+    ]) {
+      requirePattern(
+        errors,
+        `resume job output ${output} is missing`,
+        resumeHead,
+        new RegExp(`^      ${output}:\\s*\\$\\{\\{`, "m"),
+      );
+    }
+    const resumeCheckout = stepByName(resume, "Checkout automation files");
+    const resumeStage = stepByName(resume, "Stage automation files");
+    requireWorkflowCheckout(errors, "resume", resumeCheckout);
+    requireWorkflowStaging(errors, "resume", resumeStage);
+    const resumeConfigure = stepById(resume, "configure");
+    if (!resumeConfigure) errors.push("resume job configure step is missing");
+    for (const tool of ["question", "websearch", "webfetch"]) {
+      requirePattern(
+        errors,
+        `resume configure must deny the ${tool} tool`,
+        resumeConfigure,
+        new RegExp(`${tool}:\\s*"deny"`),
+      );
+    }
+    const resumeHash = stepById(resume, "automation_hash");
+    requirePattern(
+      errors,
+      "resume automation_hash must emit tree and runtime digests",
+      resumeHash,
+      /echo\s+"tree=\$\{files_tree\}"[\s\S]{0,200}?echo\s+"runtime=\$\{runtime_tree\}"/,
+    );
+    requireAutomationHashList(errors, "resume automation_hash", resumeHash);
+    requirePattern(
+      errors,
+      "resume automation_hash must hash the generated agent config",
+      resumeHash,
+      /agent-config\/opencode\/opencode\.json/,
+    );
+    const sourceStep = stepById(resume, "resume_source");
+    requirePattern(
+      errors,
+      "resume source validation must query the source run via GitHub API",
+      sourceStep,
+      /gh api "repos\/\$\{GITHUB_REPOSITORY\}\/actions\/runs\/\$\{RESUME_RUN_ID\}"/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must require trulyopen-release workflow path",
+      sourceStep,
+      /\.github\/workflows\/trulyopen-release\.yml/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must require the current repository",
+      sourceStep,
+      /head_repository\.full_name|repository\.full_name/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must require a completed source run",
+      sourceStep,
+      /\.status == "completed"/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must list source artifacts via GitHub API",
+      sourceStep,
+      /gh api --paginate "repos\/\$\{GITHUB_REPOSITORY\}\/actions\/runs\/\$\{RESUME_RUN_ID\}\/artifacts\?per_page=100"/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must reject duplicate matching artifacts",
+      sourceStep,
+      /unique\s*\|\s*length/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must reject expired matching artifacts",
+      sourceStep,
+      /\.expired == false/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must require at least one state artifact",
+      sourceStep,
+      /any\(\.\[\]; \.name \| test\("\^trulyopen-state-after-round-"\)\)/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must detect nested resume history artifacts",
+      sourceStep,
+      /has_resume_history=\$\(jq -r 'any\(\.\[\]; \.name == "trulyopen-resume-history"\)'/,
+    );
+    requirePattern(
+      errors,
+      "resume source validation must reject expired resume history artifacts",
+      sourceStep,
+      /elif \(\$name == "trulyopen-resume-history"\) then[\s\S]{0,160}?\.expired == false/,
+    );
+    const downloadStateStep = stepByName(resume, "Download source run state artifacts");
+    requirePattern(
+      errors,
+      "resume must download state artifacts from the source run via API",
+      downloadStateStep,
+      /pattern:\s*trulyopen-state-after-round-\*[\s\S]{0,400}?run-id:\s*\$\{\{\s*needs\.resolve\.outputs\.resume_run_id\s*\}\}[\s\S]{0,400}?github-token:\s*\$\{\{\s*github\.token\s*\}\}/,
+    );
+    requirePattern(
+      errors,
+      "resume state artifact download must not merge artifacts",
+      downloadStateStep,
+      /merge-multiple:\s*false/,
+    );
+    const downloadReportStep = stepByName(resume, "Download source run sanitized report artifacts");
+    requirePattern(
+      errors,
+      "resume must download report artifacts from the source run via API",
+      downloadReportStep,
+      /pattern:\s*trulyopen-audit-report-round-\*[\s\S]{0,400}?run-id:\s*\$\{\{\s*needs\.resolve\.outputs\.resume_run_id\s*\}\}/,
+    );
+    requirePattern(
+      errors,
+      "resume report download must be gated on source run report artifacts",
+      downloadReportStep,
+      /if:\s*steps\.resume_source\.outputs\.has_report_artifacts == 'true'/,
+    );
+    const downloadHistoryStep = stepByName(resume, "Download source run resume history artifact");
+    requirePattern(
+      errors,
+      "resume must download nested resume history from the source run via API",
+      downloadHistoryStep,
+      /if:\s*steps\.resume_source\.outputs\.has_resume_history == 'true'[\s\S]{0,400}?name:\s*trulyopen-resume-history[\s\S]{0,400}?path:\s*\$\{\{\s*runner\.temp\s*\}\}\/trulyopen\/resume-source\/history[\s\S]{0,400}?run-id:\s*\$\{\{\s*needs\.resolve\.outputs\.resume_run_id\s*\}\}[\s\S]{0,400}?github-token:\s*\$\{\{\s*github\.token\s*\}\}/,
+    );
+    requirePattern(
+      errors,
+      "resume must create the nested resume history directory",
+      stepByName(resume, "Ensure resume report artifact directory exists"),
+      /mkdir -p "\$RUNNER_TEMP\/trulyopen\/resume-source\/report" "\$RUNNER_TEMP\/trulyopen\/resume-source\/history"/,
+    );
+    const upstreamBase = stepById(resume, "upstream_base");
+    requirePattern(
+      errors,
+      "resume must resolve the upstream tag base commit",
+      upstreamBase,
+      /git -c core\.hooksPath=\/dev\/null fetch --no-tags --depth=1 upstream "refs\/tags\/\$\{UPSTREAM_TAG\}"/,
+    );
+    requirePattern(
+      errors,
+      "resume must set the base branch to the upstream tag commit",
+      upstreamBase,
+      /git branch -f base "\$base_sha"/,
+    );
+    const resumeValidate = stepById(resume, "resume_validate");
+    for (const flag of [
+      "--source-state-dir",
+      "--source-report-dir",
+      "--source-history-dir",
+      "--state-out",
+      "--history-out",
+      "--github-output",
+      "--run-id",
+      "--upstream-tag",
+      "--release-tag",
+      "--upstream-base-sha",
+      "--target",
+      "--max",
+      "--automation-sha",
+      "--automation-runtime",
+    ]) {
+      if (!resumeValidate.includes(flag)) {
+        errors.push(`resume_validate is missing ${flag}`);
+      }
+    }
+    requirePattern(
+      errors,
+      "resume_validate must call audit-gate resume-validate",
+      resumeValidate,
+      /audit-gate\.mjs" resume-validate/,
+    );
+    requirePattern(
+      errors,
+      "resume_validate must check the current automation digests",
+      resumeValidate,
+      /Automation files changed before restore/,
+    );
+    const resumedCandidate = stepById(resume, "validate_resumed_candidate");
+    requirePattern(
+      errors,
+      "resume must validate resumed candidate history and protected paths",
+      resumedCandidate,
+      /git diff --no-renames --name-only -z "\$\{base_sha\}\.\.\$\{RESUME_HEAD_SHA\}"/,
+    );
+    requirePattern(
+      errors,
+      "resume candidate validation must enforce lifecycle guard",
+      resumedCandidate,
+      /package-lifecycle-guard\.mjs" --root \. --base "\$base_sha" --head "\$RESUME_HEAD_SHA"/,
+    );
+    requirePattern(
+      errors,
+      "resume candidate validation must reject hidden index flags",
+      resumedCandidate,
+      /tag == "S"/,
+    );
+    requirePattern(
+      errors,
+      "resume must upload the restored state artifact under its resumed round name",
+      resume,
+      /name:\s*trulyopen-state-after-round-\$\{\{\s*steps\.resume_validate\.outputs\.resume_from_round\s*\}\}/,
+    );
+    requirePattern(
+      errors,
+      "resume must upload the resume history artifact",
+      resume,
+      /name:\s*trulyopen-resume-history/,
+    );
+  }
+
+  const context = jobBlock(text, "audit_context");
+  if (!context) errors.push("audit_context job is missing");
+  if (context) {
+    requirePattern(
+      errors,
+      "audit_context must depend on prepare and resume",
+      context,
+      /needs:\s*\[resolve,\s*prepare,\s*resume\]/,
+    );
+    requirePattern(
+      errors,
+      "audit_context must run after fresh prepare or resume success",
+      context,
+      /!failure\(\) && !cancelled\(\)/,
+    );
+    requirePattern(
+      errors,
+      "audit_context must require resolve success",
+      context,
+      /needs\.resolve\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "audit_context must accept either prepare or resume success",
+      context,
+      /needs\.prepare\.result == 'success' \|\| needs\.resume\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "audit_context must have contents: read only",
+      context,
+      /permissions:\s*\n      actions:\s*read\s*\n      contents:\s*read/,
+    );
+    for (const output of [
+      "continue",
+      "initial_candidate_sha",
+      "upstream_base_sha",
+      "automation_sha",
+      "automation_runtime",
+      "resume_run_id",
+      "resume_from_round",
+      "resume_head_sha",
+      "release_eligible",
+      "audit_status",
+      "exhausted",
+    ]) {
+      requirePattern(
+        errors,
+        `audit_context output ${output} is missing`,
+        context,
+        new RegExp(`^      ${output}:\\s*`, "m"),
+      );
+    }
+  }
+
   // Fifteen independent reusable RoundJob callers.
   for (let n = 1; n <= MAX_AUDIT_ROUNDS; n += 1) {
     const block = jobBlock(text, `audit_round_${n}`);
@@ -1470,24 +1858,56 @@ export function validateWorkflowText(text, roundText) {
       /secrets:\s*\n      TRULYOPEN_AGENT_API_KEY:\s*\$\{\{\s*secrets\.TRULYOPEN_AGENT_API_KEY\s*\}\}/,
     );
     forbiddenInherit(errors, `audit_round_${n}`, block);
+    requirePattern(
+      errors,
+      `audit_round_${n} must depend on audit_context`,
+      block,
+      /needs:\s*\[[^\]]*audit_context[^\]]*\]/,
+    );
+    requirePattern(
+      errors,
+      `audit_round_${n} must not be blocked by skipped historical rounds`,
+      block,
+      /!failure\(\) && !cancelled\(\)/,
+    );
+    requirePattern(
+      errors,
+      `audit_round_${n} must require audit_context success and continue`,
+      block,
+      /needs\.audit_context\.result == 'success'[\s\S]{0,120}?needs\.audit_context\.outputs\.continue == 'true'/,
+    );
+    requirePattern(
+      errors,
+      `audit_round_${n} must use resume_from_round gating`,
+      block,
+      /fromJSON\(needs\.audit_context\.outputs\.resume_from_round\)/,
+    );
+    if (n > 1) {
+      requirePattern(
+        errors,
+        `audit_round_${n} must use resume_from_round gating`,
+        block,
+        new RegExp(`fromJSON\\(needs\\.audit_context\\.outputs\\.resume_from_round\\) < ${n}\\b`),
+      );
+    }
     if (n === 1) {
       requirePattern(
         errors,
-        "audit_round_1 must be gated on prepare success and continue",
+        "audit_round_1 must require resume_from_round to be zero",
         block,
-        /if:\s*needs\.prepare\.result == 'success' && needs\.prepare\.outputs\.continue == 'true'/,
+        /^\s+fromJSON\(needs\.audit_context\.outputs\.resume_from_round\) == 0\s*$/m,
+      );
+      requirePattern(
+        errors,
+        "audit_round_1 must use the audit_context resume head SHA",
+        block,
+        /previous_head_sha:\s*\$\{\{\s*needs\.audit_context\.outputs\.resume_head_sha\s*\}\}/,
       );
       requirePattern(
         errors,
         "audit_round_1 must use the initial state artifact",
         block,
         /previous_state_artifact:\s*trulyopen-state-after-round-0/,
-      );
-      requirePattern(
-        errors,
-        "audit_round_1 must use the initial candidate SHA",
-        block,
-        /previous_head_sha:\s*\$\{\{\s*needs\.prepare\.outputs\.initial_candidate_sha\s*\}\}/,
       );
     } else {
       requirePattern(
@@ -1498,10 +1918,10 @@ export function validateWorkflowText(text, roundText) {
       );
       requirePattern(
         errors,
-        `audit_round_${n} must require previous round success and continue`,
+        `audit_round_${n} must continue from a resumed round or the previous successful round`,
         block,
         new RegExp(
-          `if:\\s*needs\\.prepare\\.result == 'success' && needs\\.audit_round_${n - 1}\\.result == 'success' && needs\\.audit_round_${n - 1}\\.outputs\\.continue == 'true'`,
+          `fromJSON\\(needs\\.audit_context\\.outputs\\.resume_from_round\\) < ${n}[\\s\\S]{0,800}?fromJSON\\(needs\\.audit_context\\.outputs\\.resume_from_round\\) == ${n - 1}[\\s\\S]{0,200}?needs\\.audit_round_${n - 1}\\.result == 'success'[\\s\\S]{0,120}?needs\\.audit_round_${n - 1}\\.outputs\\.continue == 'true'`,
         ),
       );
       requirePattern(
@@ -1512,27 +1932,35 @@ export function validateWorkflowText(text, roundText) {
       );
       requirePattern(
         errors,
-        `audit_round_${n} must use the previous round head SHA`,
+        `audit_round_${n} must choose resume or previous-round head SHA`,
         block,
         new RegExp(
-          `previous_head_sha:\\s*\\$\\{\\{\\s*needs\\.audit_round_${n - 1}\\.outputs\\.head_sha\\s*\\}\\}`,
+          `previous_head_sha:\\s*\\$\\{\\{\\s*fromJSON\\(needs\\.audit_context\\.outputs\\.resume_from_round\\) == ${n - 1}[\\s\\S]{0,200}?needs\\.audit_context\\.outputs\\.resume_head_sha[\\s\\S]{0,200}?needs\\.audit_round_${n - 1}\\.outputs\\.head_sha\\s*\\}\\}`,
         ),
       );
     }
     for (const marker of [
       `round: ${n}`,
       "upstream_tag: ${{ needs.resolve.outputs.upstream_tag }}",
-      "upstream_base_sha: ${{ needs.prepare.outputs.upstream_base_sha }}",
+      "upstream_base_sha: ${{ needs.audit_context.outputs.upstream_base_sha }}",
       "target_rounds: ${{ needs.resolve.outputs.audit_rounds }}",
       "max_rounds: ${{ needs.resolve.outputs.audit_max_rounds }}",
-      "initial_candidate_sha: ${{ needs.prepare.outputs.initial_candidate_sha }}",
-      "automation_sha: ${{ needs.prepare.outputs.automation_sha }}",
-      "automation_runtime: ${{ needs.prepare.outputs.automation_runtime }}",
+      "initial_candidate_sha: ${{ needs.audit_context.outputs.initial_candidate_sha }}",
+      "automation_sha: ${{ needs.audit_context.outputs.automation_sha }}",
+      "automation_runtime: ${{ needs.audit_context.outputs.automation_runtime }}",
       "model: ${{ inputs.model || '' }}",
       "variant: ${{ inputs.variant || '' }}",
     ]) {
       if (!block.includes(marker)) errors.push(`audit_round_${n} is missing input ${marker}`);
     }
+    requirePattern(
+      errors,
+      `audit_round_${n} must allow historical automation only for the resumed predecessor state`,
+      block,
+      new RegExp(
+        `allow_historical_automation:\\s*\\$\\{\\{\\s*needs\\.audit_context\\.outputs\\.resume_run_id != '' && fromJSON\\(needs\\.audit_context\\.outputs\\.resume_from_round\\) == ${n - 1} && 'true' \\|\\| 'false'\\s*\\}\\}`,
+      ),
+    );
     const callerTimeout = /timeout-minutes:\s*(\d+)/.exec(block);
     if (callerTimeout && Number(callerTimeout[1]) > 360)
       errors.push(`audit_round_${n} timeout must not exceed 360 minutes`);
@@ -1547,21 +1975,33 @@ export function validateWorkflowText(text, roundText) {
     }
     requirePattern(
       errors,
-      "finalize_audit must require prepare success",
+      "finalize_audit must require audit_context success",
       finalizeAudit,
-      /needs\.prepare\.result == 'success'/,
+      /needs\.audit_context\.result == 'success'/,
     );
     requirePattern(
       errors,
-      "finalize_audit must require a passed audit round",
+      "finalize_audit must not be blocked by skipped historical rounds",
       finalizeAudit,
-      /needs\.audit_round_1\.outputs\.passed == 'true'/,
+      /!failure\(\) && !cancelled\(\)/,
     );
     requirePattern(
       errors,
-      "finalize_audit must require the last audit round passed output",
+      "finalize_audit must accept a releasable round output",
       finalizeAudit,
-      /needs\.audit_round_15\.outputs\.passed == 'true'/,
+      /needs\.audit_round_1\.outputs\.release_eligible == 'true'/,
+    );
+    requirePattern(
+      errors,
+      "finalize_audit must accept the last round releasable output",
+      finalizeAudit,
+      /needs\.audit_round_15\.outputs\.release_eligible == 'true'/,
+    );
+    requirePattern(
+      errors,
+      "finalize_audit must accept a terminal resumed audit_context",
+      finalizeAudit,
+      /needs\.audit_context\.outputs\.release_eligible == 'true'/,
     );
     requirePattern(
       errors,
@@ -1591,6 +2031,13 @@ export function validateWorkflowText(text, roundText) {
       ["audit_sha", "steps.finalize.outputs.audit_sha"],
       ["audit_rounds_completed", "steps.finalize.outputs.audit_rounds_completed"],
       ["audit_clean_round", "steps.finalize.outputs.audit_clean_round"],
+      ["audit_status", "steps.finalize.outputs.audit_status"],
+      ["release_eligible", "steps.finalize.outputs.release_eligible"],
+      ["exhausted", "steps.finalize.outputs.exhausted"],
+      ["audit_max_rounds", "steps.finalize.outputs.audit_max_rounds"],
+      ["audit_target_rounds", "steps.finalize.outputs.audit_target_rounds"],
+      ["resume_run_id", "steps.finalize.outputs.resume_run_id"],
+      ["resume_from_round", "steps.finalize.outputs.resume_from_round"],
       ["candidate", "steps.finalize.outputs.candidate"],
       ["automation_sha", "steps.finalize.outputs.automation_sha"],
     ]) {
@@ -1628,6 +2075,25 @@ export function validateWorkflowText(text, roundText) {
       downloadReports,
       /pattern:\s*trulyopen-audit-report-round-\*/,
     );
+    requirePattern(
+      errors,
+      "finalize_audit must skip current-run report downloads when no new rounds execute",
+      downloadReports,
+      /if:\s*needs\.audit_context\.outputs\.continue == 'true'/,
+    );
+    requirePattern(
+      errors,
+      "finalize_audit must create artifact directories before validation",
+      stepByName(finalizeAudit, "Ensure finalize artifact directories exist"),
+      /mkdir -p "\$RUNNER_TEMP\/trulyopen-state-artifacts" "\$RUNNER_TEMP\/trulyopen-round-reports"/,
+    );
+    const downloadResumeHistory = stepByName(finalizeAudit, "Download resume history artifacts");
+    requirePattern(
+      errors,
+      "finalize_audit must download the resume history artifact when resuming",
+      downloadResumeHistory,
+      /if:\s*needs\.audit_context\.outputs\.resume_run_id != ''[\s\S]{0,400}?name:\s*trulyopen-resume-history/,
+    );
     const finalizeStep = stepById(finalizeAudit, "finalize");
     for (const marker of [
       'audit-gate.mjs" validate-state',
@@ -1654,10 +2120,33 @@ export function validateWorkflowText(text, roundText) {
       "UPSTREAM_TAG",
       "UPSTREAM_BASE_SHA",
       "INITIAL_CANDIDATE_SHA",
+      "RESUME_RUN_ID",
+      "RESUME_FROM_ROUND",
+      "RESUME_HISTORY_DIR",
+      "allow-historical-automation",
+      "audit_status=",
+      "release_eligible=",
+      "exhausted=",
+      "audit_max_rounds=",
+      "audit_target_rounds=",
+      "resume_run_id=",
+      "resume_from_round=",
+      "Final exhausted gate outputs",
+      "Final clean gate outputs",
+      "Final metadata audit_status disagrees",
+      "Resume provenance disagrees with restored state metadata",
+      "Resume provenance automation hashes disagree at round",
+      'cp "$final_dir/metadata.json"',
     ]) {
       if (!finalizeStep.includes(marker))
         errors.push(`finalize_audit finalize step is missing ${marker}`);
     }
+    requirePattern(
+      errors,
+      "finalize_audit must allow historical automation only for validated historical rounds",
+      finalizeStep,
+      /--allow-historical-automation "\$allow_historical"/,
+    );
     requirePattern(
       errors,
       "finalize_audit must reject non-contiguous artifacts",
@@ -1696,6 +2185,12 @@ export function validateWorkflowText(text, roundText) {
     );
     requirePattern(
       errors,
+      "finalize_audit must upload the final audit metadata",
+      finalizeAudit,
+      /name:\s*trulyopen-final-metadata\s*\n\s+path:\s*\$\{\{\s*runner\.temp\s*\}\}\/trulyopen-final\/metadata\.json/,
+    );
+    requirePattern(
+      errors,
       "finalize_audit must fail when final artifacts are missing",
       finalizeAudit,
       /if-no-files-found:\s*error/,
@@ -1707,15 +2202,21 @@ export function validateWorkflowText(text, roundText) {
   if (verifyCandidate) {
     requirePattern(
       errors,
-      "verify_candidate must depend on finalize_audit",
+      "verify_candidate must depend on audit_context and finalize_audit",
       verifyCandidate,
-      /needs:\s*\[resolve,\s*prepare,\s*finalize_audit\]/,
+      /needs:\s*\[resolve,\s*audit_context,\s*finalize_audit\]/,
     );
     requirePattern(
       errors,
       "verify_candidate must gate on finalize_audit success",
       verifyCandidate,
       /needs\.finalize_audit\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must gate on audit_context success",
+      verifyCandidate,
+      /needs\.audit_context\.result == 'success'/,
     );
     requirePattern(
       errors,
@@ -1758,9 +2259,27 @@ export function validateWorkflowText(text, roundText) {
     );
     requirePattern(
       errors,
+      "verify_candidate must require target audit rounds",
+      verifyCandidate,
+      /AUDIT_ROUNDS_COMPLETED < AUDIT_TARGET_ROUNDS/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must require release eligibility",
+      verifyCandidate,
+      /RELEASE_ELIGIBLE:-\}" != "true"/,
+    );
+    requirePattern(
+      errors,
       "verify_candidate must require the final clean round",
       verifyCandidate,
-      /"\$\{AUDIT_CLEAN_ROUND(?::-)?\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+      /"\$\{AUDIT_CLEAN_ROUND:-\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+    );
+    requirePattern(
+      errors,
+      "verify_candidate must accept exhausted terminal state at max rounds",
+      verifyCandidate,
+      /AUDIT_STATUS:-\}" == "exhausted"[\s\S]{0,300}?EXHAUSTED:-\}" != "true"[\s\S]{0,300}?AUDIT_ROUNDS_COMPLETED\}" != "\$\{AUDIT_MAX_ROUNDS:-\}"/,
     );
     const checkout = stepByName(verifyCandidate, "Checkout automation files");
     const stage = stepByName(verifyCandidate, "Stage automation files");
@@ -1893,9 +2412,21 @@ export function validateWorkflowText(text, roundText) {
   if (pushSource) {
     requirePattern(
       errors,
-      "push_source must depend on finalize_audit and verify_candidate",
+      "push_source must depend on audit_context, finalize_audit and verify_candidate",
       pushSource,
-      /needs:\s*\[resolve,\s*prepare,\s*finalize_audit,\s*verify_candidate\]/,
+      /needs:\s*\[resolve,\s*audit_context,\s*finalize_audit,\s*verify_candidate\]/,
+    );
+    requirePattern(
+      errors,
+      "push_source must gate on audit_context success",
+      pushSource,
+      /needs\.audit_context\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "push_source must require release eligibility",
+      pushSource,
+      /RELEASE_ELIGIBLE:-\}" != "true"/,
     );
     requirePattern(errors, "push_source must own contents: write", pushSource, /contents:\s*write/);
     forbidPattern(
@@ -1915,6 +2446,18 @@ export function validateWorkflowText(text, roundText) {
       "push_source must require at least 5 audit rounds",
       pushSource,
       /AUDIT_ROUNDS_COMPLETED < 5/,
+    );
+    requirePattern(
+      errors,
+      "push_source must require target rounds",
+      pushSource,
+      /AUDIT_ROUNDS_COMPLETED < AUDIT_TARGET_ROUNDS/,
+    );
+    requirePattern(
+      errors,
+      "push_source must accept exhausted terminal state at max rounds",
+      pushSource,
+      /AUDIT_STATUS:-\}" == "exhausted"[\s\S]{0,300}?EXHAUSTED:-\}" != "true"[\s\S]{0,300}?AUDIT_ROUNDS_COMPLETED\}" != "\$\{AUDIT_MAX_ROUNDS:-\}"/,
     );
     requirePattern(
       errors,
@@ -1966,15 +2509,27 @@ export function validateWorkflowText(text, roundText) {
   if (build) {
     requirePattern(
       errors,
-      "build_bundle must depend on finalize_audit and verify_candidate/push_source",
+      "build_bundle must depend on audit_context, finalize_audit and verify_candidate/push_source",
       build,
-      /needs:\s*\[resolve,\s*prepare,\s*finalize_audit,\s*verify_candidate,\s*push_source\]/,
+      /needs:\s*\[resolve,\s*audit_context,\s*finalize_audit,\s*verify_candidate,\s*push_source\]/,
     );
     requirePattern(
       errors,
       "build_bundle must gate on finalize success",
       build,
       /needs\.finalize_audit\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "build_bundle must gate on audit_context success",
+      build,
+      /needs\.audit_context\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "build_bundle must require release eligibility",
+      build,
+      /RELEASE_ELIGIBLE:-\}" != "true"/,
     );
     forbidPattern(
       errors,
@@ -1998,7 +2553,13 @@ export function validateWorkflowText(text, roundText) {
       errors,
       "build_bundle must gate on the final clean round",
       build,
-      /"\$\{AUDIT_CLEAN_ROUND(?::-)?\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+      /"\$\{AUDIT_CLEAN_ROUND:-\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+    );
+    requirePattern(
+      errors,
+      "build_bundle must accept exhausted terminal state at max rounds",
+      build,
+      /AUDIT_STATUS:-\}" == "exhausted"[\s\S]{0,300}?EXHAUSTED:-\}" != "true"[\s\S]{0,300}?AUDIT_ROUNDS_COMPLETED\}" != "\$\{AUDIT_MAX_ROUNDS:-\}"/,
     );
     requirePattern(
       errors,
@@ -2012,7 +2573,7 @@ export function validateWorkflowText(text, roundText) {
   if (!publish) errors.push("publish job is missing");
   if (publish) {
     for (const dependency of [
-      "prepare",
+      "audit_context",
       "finalize_audit",
       "verify_candidate",
       "push_source",
@@ -2039,6 +2600,18 @@ export function validateWorkflowText(text, roundText) {
     );
     requirePattern(
       errors,
+      "publish must gate on audit_context success",
+      publish,
+      /needs\.audit_context\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "publish must require release eligibility",
+      publish,
+      /RELEASE_ELIGIBLE:-\}" != "true"/,
+    );
+    requirePattern(
+      errors,
       "publish must require AUDITED_SHA == SOURCE_SHA",
       publish,
       /"\$\{AUDITED_SHA\}" != "\$\{SOURCE_SHA\}"/,
@@ -2051,9 +2624,21 @@ export function validateWorkflowText(text, roundText) {
     );
     requirePattern(
       errors,
+      "publish must require target audit rounds",
+      publish,
+      /AUDIT_ROUNDS_COMPLETED < AUDIT_TARGET_ROUNDS/,
+    );
+    requirePattern(
+      errors,
       "publish must require the final clean round",
       publish,
-      /"\$\{AUDIT_CLEAN_ROUND(?::-)?\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+      /"\$\{AUDIT_CLEAN_ROUND:-\}" != "\$\{AUDIT_ROUNDS_COMPLETED\}"/,
+    );
+    requirePattern(
+      errors,
+      "publish must accept exhausted terminal state at max rounds",
+      publish,
+      /AUDIT_STATUS:-\}" == "exhausted"[\s\S]{0,300}?EXHAUSTED:-\}" != "true"[\s\S]{0,300}?AUDIT_ROUNDS_COMPLETED\}" != "\$\{AUDIT_MAX_ROUNDS:-\}"/,
     );
     const publishCheckout = stepByName(publish, "Checkout automation files");
     const publishStage = stepByName(publish, "Stage automation files");
@@ -2063,7 +2648,7 @@ export function validateWorkflowText(text, roundText) {
       errors,
       "publish must enforce the audit gate before downloading assets",
       publish,
-      /- (?:id: final_release_gate\n\s+)?name: Enforce final audit gate before release[\s\S]{0,2500}?- name: Download desktop artifacts/,
+      /- (?:id: final_release_gate\n\s+)?name: Enforce final audit gate before release[\s\S]{0,5000}?- name: Download desktop artifacts/,
     );
     requireAutomationHashList(
       errors,
@@ -2124,15 +2709,21 @@ export function validateWorkflowText(text, roundText) {
     }
     requirePattern(
       errors,
-      `${job} must depend on finalize_audit`,
+      `${job} must depend on audit_context and finalize_audit`,
       block,
-      /needs:\s*\[resolve,\s*prepare,\s*finalize_audit,\s*build_bundle\]/,
+      /needs:\s*\[resolve,\s*audit_context,\s*finalize_audit,\s*build_bundle\]/,
     );
     requirePattern(
       errors,
       `${job} must gate on finalize success`,
       block,
       /needs\.finalize_audit\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      `${job} must gate on audit_context success`,
+      block,
+      /needs\.audit_context\.result == 'success'/,
     );
     requirePattern(
       errors,
@@ -2160,6 +2751,8 @@ export function validateWorkflowText(text, roundText) {
       ...Array.from({ length: MAX_AUDIT_ROUNDS }, (_, i) => `audit_round_${i + 1}`),
       "finalize_audit",
       "prepare",
+      "resume",
+      "audit_context",
       "verify_candidate",
       "push_source",
       "build_bundle",
@@ -2215,6 +2808,11 @@ export function validateWorkflowText(text, roundText) {
     "candidate_guard",
     "package_initial_state",
     "finalize_audit",
+    "resume-validate",
+    "trulyopen-resume-history",
+    "audit_status",
+    "release_eligible",
+    "exhausted",
     "core.hooksPath=/dev/null",
     "GIT_ASKPASS",
   ]) {

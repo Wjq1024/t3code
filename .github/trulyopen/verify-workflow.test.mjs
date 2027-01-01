@@ -100,21 +100,52 @@ NodeTest.test("fewer than 5 rounds, a low target, or an uncapped maximum cannot 
 NodeTest.test("fifteen independent RoundJobs form a fail-closed continue chain", () => {
   expectError(
     mutate(
-      "  audit_round_1:\n    name: Audit round 1\n    needs: [resolve, prepare]\n    if: needs.prepare.result == 'success' && needs.prepare.outputs.continue == 'true'",
-      "  audit_round_1:\n    name: Audit round 1\n    needs: [resolve, prepare]\n    if: needs.prepare.result == 'success'",
+      "      needs.audit_context.outputs.continue == 'true' &&\n      fromJSON(needs.audit_context.outputs.resume_from_round) == 0",
+      "      fromJSON(needs.audit_context.outputs.resume_from_round) == 0",
     ),
-    "audit_round_1 must be gated on prepare success and continue",
+    "audit_round_1 must require audit_context success and continue",
   );
   expectError(
     mutate(
-      "if: needs.prepare.result == 'success' && needs.audit_round_5.result == 'success' && needs.audit_round_5.outputs.continue == 'true'",
-      "if: needs.prepare.result == 'success' && needs.audit_round_5.outputs.continue == 'true'",
+      "      fromJSON(needs.audit_context.outputs.resume_from_round) == 0\n    uses:",
+      "      fromJSON(needs.audit_context.outputs.resume_from_round) == 1\n    uses:",
     ),
-    "audit_round_6 must require previous round success and continue",
+    "audit_round_1 must require resume_from_round to be zero",
   );
   expectError(
-    mutate("    needs: [resolve, prepare, audit_round_5]", "    needs: [resolve, prepare]"),
+    mutate(
+      "      (\n        fromJSON(needs.audit_context.outputs.resume_from_round) == 5 ||\n        (needs.audit_round_5.result == 'success' && needs.audit_round_5.outputs.continue == 'true')\n      )",
+      "      (\n        fromJSON(needs.audit_context.outputs.resume_from_round) == 5\n      )",
+    ),
+    "audit_round_6 must continue from a resumed round or the previous successful round",
+  );
+  expectError(
+    mutate(
+      "    needs: [resolve, audit_context, audit_round_5]",
+      "    needs: [resolve, audit_context]",
+    ),
     "audit_round_6 must depend on the previous round",
+  );
+  expectError(
+    mutate(
+      "      fromJSON(needs.audit_context.outputs.resume_from_round) < 6 &&",
+      "      fromJSON(needs.audit_context.outputs.resume_from_round) < 7 &&",
+    ),
+    "audit_round_6 must use resume_from_round gating",
+  );
+  expectError(
+    mutate(
+      "      previous_head_sha: ${{ fromJSON(needs.audit_context.outputs.resume_from_round) == 5 && needs.audit_context.outputs.resume_head_sha || needs.audit_round_5.outputs.head_sha }}",
+      "      previous_head_sha: ${{ needs.audit_context.outputs.resume_head_sha }}",
+    ),
+    "audit_round_6 must choose resume or previous-round head SHA",
+  );
+  expectError(
+    mutate(
+      "      allow_historical_automation: ${{ needs.audit_context.outputs.resume_run_id != '' && fromJSON(needs.audit_context.outputs.resume_from_round) == 5 && 'true' || 'false' }}",
+      "      allow_historical_automation: true",
+    ),
+    "audit_round_6 must allow historical automation only for the resumed predecessor state",
   );
   expectError(
     mutate(
@@ -516,12 +547,46 @@ NodeTest.test(
       "finalize_audit finalize step is missing --fail-on-removed true",
     );
     expectError(
-      mutate("pattern: trulyopen-state-after-round-*", "pattern: something-else-*"),
+      mutate(
+        "      - name: Download per-round state artifacts\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          pattern: trulyopen-state-after-round-*",
+        "      - name: Download per-round state artifacts\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          pattern: something-else-*",
+      ),
       "finalize_audit must download all state artifacts by pattern",
     );
     expectError(
-      mutate("pattern: trulyopen-audit-report-round-*", "pattern: something-else-*"),
+      mutate(
+        "      - name: Download per-round sanitized report artifacts\n        if: needs.audit_context.outputs.continue == 'true'\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          pattern: trulyopen-audit-report-round-*",
+        "      - name: Download per-round sanitized report artifacts\n        if: needs.audit_context.outputs.continue == 'true'\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          pattern: something-else-*",
+      ),
       "finalize_audit must download all report artifacts by pattern",
+    );
+    expectError(
+      mutate(
+        "      - name: Download per-round sanitized report artifacts\n        if: needs.audit_context.outputs.continue == 'true'",
+        "      - name: Download per-round sanitized report artifacts",
+      ),
+      "finalize_audit must skip current-run report downloads when no new rounds execute",
+    );
+    expectError(
+      mutate(
+        '        run: mkdir -p "$RUNNER_TEMP/trulyopen-state-artifacts" "$RUNNER_TEMP/trulyopen-round-reports"',
+        '        run: mkdir -p "$RUNNER_TEMP/trulyopen-state-artifacts"',
+      ),
+      "finalize_audit must create artifact directories before validation",
+    );
+    expectError(
+      mutate(
+        "      - name: Download resume history artifacts\n        if: needs.audit_context.outputs.resume_run_id != ''\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: trulyopen-resume-history",
+        "      - name: Download resume history artifacts\n        if: needs.audit_context.outputs.resume_run_id != ''\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: something-else",
+      ),
+      "finalize_audit must download the resume history artifact when resuming",
+    );
+    expectError(
+      mutate(
+        "          name: trulyopen-final-metadata\n          path: ${{ runner.temp }}/trulyopen-final/metadata.json",
+        "          name: trulyopen-final-metadata-bad\n          path: ${{ runner.temp }}/trulyopen-final/metadata.json",
+      ),
+      "finalize_audit must upload the final audit metadata",
     );
     expectError(
       mutate(
@@ -539,10 +604,31 @@ NodeTest.test(
     );
     expectError(
       mutate(
-        "      needs.prepare.result == 'success' &&\n      (\n        needs.audit_round_1.outputs.passed == 'true' ||",
-        "      needs.prepare.result == 'success' &&\n      (\n        needs.audit_round_1.outputs.continue == 'true' ||",
+        "        needs.audit_context.outputs.release_eligible == 'true' ||\n        needs.audit_round_1.outputs.release_eligible == 'true' ||",
+        "        needs.audit_context.outputs.release_eligible == 'true' ||\n        needs.audit_round_1.outputs.continue == 'true' ||",
       ),
-      "finalize_audit must require a passed audit round",
+      "finalize_audit must accept a releasable round output",
+    );
+    expectError(
+      mutate(
+        "        needs.audit_context.outputs.release_eligible == 'true' ||\n        needs.audit_round_1.outputs.release_eligible == 'true' ||",
+        "        needs.audit_round_1.outputs.release_eligible == 'true' ||",
+      ),
+      "finalize_audit must accept a terminal resumed audit_context",
+    );
+    expectError(
+      mutate(
+        "Resume provenance disagrees with restored state metadata.",
+        "Resume provenance mismatch.",
+      ),
+      "finalize_audit finalize step is missing Resume provenance disagrees with restored state metadata",
+    );
+    expectError(
+      mutate(
+        "Resume provenance automation hashes disagree at round $n.",
+        "Resume provenance mismatch.",
+      ),
+      "finalize_audit finalize step is missing Resume provenance automation hashes disagree at round",
     );
     expectError(
       mutate(
@@ -566,10 +652,17 @@ NodeTest.test(
   () => {
     expectError(
       mutate(
-        "    needs: [resolve, prepare, finalize_audit]\n    if: needs.prepare.result == 'success' && needs.finalize_audit.result == 'success'",
-        "    needs: [resolve, prepare]\n    if: needs.prepare.result == 'success'",
+        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context, finalize_audit]\n    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success'",
+        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context]\n    if: needs.audit_context.result == 'success'",
       ),
-      "verify_candidate must depend on finalize_audit",
+      "verify_candidate must depend on audit_context and finalize_audit",
+    );
+    expectError(
+      mutate(
+        "  audit_round_1:\n    name: Audit round 1\n    needs: [resolve, audit_context]\n    if: >-\n      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success'",
+        "  audit_round_1:\n    name: Audit round 1\n    needs: [resolve, audit_context]\n    if: >-\n      needs.audit_context.result == 'success'",
+      ),
+      "audit_round_1 must not be blocked by skipped historical rounds",
     );
     expectError(
       mutate(
@@ -601,17 +694,24 @@ NodeTest.test(
     );
     expectError(
       mutate(
-        '          if [[ "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then\n            echo "::error::Publishing blocked: final audit round was not clean."',
-        '          if false; then\n            echo "::error::Publishing blocked: final audit round was not clean."',
+        "      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&",
+        "      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&",
+      ),
+      "publish must gate on finalize success",
+    );
+    expectError(
+      mutate(
+        '          if [[ "${AUDIT_STATUS:-}" == "clean" ]]; then\n            if [[ "${EXHAUSTED:-}" != "false" || "${AUDIT_CLEAN_ROUND:-}" != "${AUDIT_ROUNDS_COMPLETED}" ]]; then\n              echo "::error::Publishing blocked: final clean audit outputs are inconsistent."',
+        '          if [[ "${AUDIT_STATUS:-}" == "clean" ]]; then\n            if false; then\n              echo "::error::Publishing blocked: final clean audit outputs are inconsistent."',
       ),
       "publish must require the final clean round",
     );
     expectError(
       mutate(
-        "      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&",
-        "      needs.verify_candidate.result == 'success' &&",
+        '          if [[ "${RELEASE_ELIGIBLE:-}" != "true" ]]; then\n            echo "::error::Publishing blocked: final audit state is not release eligible."',
+        '          if false; then\n            echo "::error::Publishing blocked: final audit state is not release eligible."',
       ),
-      "publish must gate on finalize success",
+      "publish must require release eligibility",
     );
     expectError(
       mutate(
@@ -1007,3 +1107,118 @@ NodeTest.test("release workflow has no scheduled trigger that GitHub disables on
   NodeAssert.ok(/^on:\s*$\n\s+workflow_dispatch:\s*$/m.test(baseWorkflow));
   NodeAssert.equal(/^\s+schedule:\s*$/m.test(baseRoundWorkflow), false);
 });
+
+NodeTest.test(
+  "resume inputs, API validation, history restore and exhausted gates are locked",
+  () => {
+    expectError(
+      mutate(
+        '      resume_run_id:\n        description: "Optional previous trulyopen-release run ID to resume from its highest validated state artifact."\n        required: false\n        default: ""',
+        '      resume_run_id:\n        description: "Optional previous trulyopen-release run ID to resume from its highest validated state artifact."\n        required: false\n        default: "42"',
+      ),
+      "resume_run_id workflow input must default to empty string",
+    );
+    expectError(
+      mutate(
+        '            if [[ ! "$resume_run_id" =~ ^[1-9][0-9]{0,19}$ ]]; then',
+        "            if false; then",
+      ),
+      "resolve must validate resume_run_id as a numeric run id",
+    );
+    expectError(
+      mutate(
+        "    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.resume_run_id == ''",
+        "    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.resume_run_id != ''",
+      ),
+      "prepare job must be skipped when resume_run_id is provided",
+    );
+    expectError(
+      mutate(
+        "  resume:\n    name: Restore resumed audit state\n    needs: [resolve]\n    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.resume_run_id != ''",
+        "  resume:\n    name: Restore resumed audit state\n    needs: [resolve]\n    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.resume_run_id == ''",
+      ),
+      "resume job must only run for resume_run_id",
+    );
+    expectError(
+      mutate(
+        '          jq -e --arg repo "$GITHUB_REPOSITORY" --arg path ".github/workflows/trulyopen-release.yml" \'',
+        '          jq -e --arg repo "$GITHUB_REPOSITORY" --arg path ".github/workflows/other.yml" \'',
+      ),
+      "resume source validation must require trulyopen-release workflow path",
+    );
+    expectError(
+      mutate(
+        '            ([.[] | select(.name | test("^trulyopen-(state-after-round-.*|audit-report-round-.*|resume-history)$")) | .name]) as $names |\n            ($names | length) == ($names | unique | length)',
+        '            ([.[] | select(.name | test("^trulyopen-(state-after-round-.*|audit-report-round-.*|resume-history)$")) | .name]) as $names |\n            ($names | length) == ($names | length)',
+      ),
+      "resume source validation must reject duplicate matching artifacts",
+    );
+    expectError(
+      mutate(
+        '                elif ($name == "trulyopen-resume-history") then\n                  (.expired == false)',
+        '                elif ($name == "trulyopen-resume-history") then\n                  true',
+      ),
+      "resume source validation must reject expired resume history artifacts",
+    );
+    expectError(
+      mutate(
+        '          echo "has_resume_history=$(jq -r \'any(.[]; .name == "trulyopen-resume-history")\' <<< "$artifacts_json")" >> "$GITHUB_OUTPUT"',
+        '          echo "has_resume_history=false" >> "$GITHUB_OUTPUT"',
+      ),
+      "resume source validation must detect nested resume history artifacts",
+    );
+    expectError(
+      mutate(
+        "      - name: Download source run sanitized report artifacts\n        if: steps.resume_source.outputs.has_report_artifacts == 'true'",
+        "      - name: Download source run sanitized report artifacts",
+      ),
+      "resume report download must be gated on source run report artifacts",
+    );
+    expectError(
+      mutate(
+        "      - name: Download source run resume history artifact\n        if: steps.resume_source.outputs.has_resume_history == 'true'\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: trulyopen-resume-history",
+        "      - name: Download source run resume history artifact\n        if: steps.resume_source.outputs.has_resume_history == 'true'\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: something-else",
+      ),
+      "resume must download nested resume history from the source run via API",
+    );
+    expectError(
+      mutate('            --source-history-dir "$SOURCE_HISTORY_DIR" \\\n', ""),
+      "resume_validate is missing --source-history-dir",
+    );
+    expectError(
+      mutate(
+        "      resume_from_round: ${{ steps.resume_validate.outputs.resume_from_round }}",
+        "      disabled_resume_from_round: ${{ steps.resume_validate.outputs.resume_from_round }}",
+      ),
+      "resume job output resume_from_round is missing",
+    );
+    expectError(
+      mutate(
+        "      resume_from_round: ${{ needs.resume.result == 'success' && needs.resume.outputs.resume_from_round || '0' }}",
+        "      disabled_resume_from_round: ${{ needs.resume.result == 'success' && needs.resume.outputs.resume_from_round || '0' }}",
+      ),
+      "audit_context output resume_from_round is missing",
+    );
+    expectError(
+      mutate(
+        '    --allow-historical-automation "$allow_historical"',
+        '    --allow-historical-automation "false"',
+      ),
+      "finalize_audit must allow historical automation only for validated historical rounds",
+    );
+    expectError(
+      mutate(
+        '          elif [[ "${AUDIT_STATUS:-}" == "exhausted" ]]; then\n            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then\n              echo "::error::Final exhausted audit status is inconsistent."',
+        '          elif false; then\n            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then\n              echo "::error::Final exhausted audit status is inconsistent."',
+      ),
+      "verify_candidate must accept exhausted terminal state at max rounds",
+    );
+    expectError(
+      mutate(
+        '          elif [[ "${AUDIT_STATUS:-}" == "exhausted" ]]; then\n            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then\n              echo "::error::Publishing blocked: final exhausted audit outputs are inconsistent."',
+        '          elif false; then\n            if [[ "${EXHAUSTED:-}" != "true" || -n "${AUDIT_CLEAN_ROUND:-}" || "${AUDIT_ROUNDS_COMPLETED}" != "${AUDIT_MAX_ROUNDS:-}" ]]; then\n              echo "::error::Publishing blocked: final exhausted audit outputs are inconsistent."',
+      ),
+      "publish must accept exhausted terminal state at max rounds",
+    );
+  },
+);

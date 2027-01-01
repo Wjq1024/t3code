@@ -19,10 +19,12 @@ This directory, `.github/workflows/trulyopen-release.yml` and the reusable
    protected-path allowlist after a null-safe, no-rename diff check.
 4. **At least 5 independent audit rounds** follow by default (`audit_rounds` defaults to `5`,
    accepted 5-10; the workflow also runs up to 5 extra rounds, capped at 15 total, until a clean
-   round). The loop is split into independent GitHub Actions jobs: `prepare` packages the
-   initial candidate and `trulyopen-state-after-round-0` artifact, then `audit_round_1` through
-   `audit_round_15` each call the reusable `.github/workflows/trulyopen-audit-round.yml`
-   workflow, and `finalize_audit` gates the release. Each RoundJob runs on a fresh runner with
+   round or the configured maximum is reached). The loop is split into independent GitHub
+   Actions jobs: `prepare` packages the initial candidate and `trulyopen-state-after-round-0`
+   artifact, then `audit_round_1` through `audit_round_15` each call the reusable
+   `.github/workflows/trulyopen-audit-round.yml` workflow, and `finalize_audit` gates the
+   release. A failed chain can be resumed with `resume_run_id` (see below) through the `resume`
+   job and `audit_context` normalization job; resume skips `prepare` and rounds 1 through K. Each RoundJob runs on a fresh runner with
    only `actions: read`, `contents: read` and the explicitly mapped
    `TRULYOPEN_AGENT_API_KEY` secret. A RoundJob downloads the previous
    `trulyopen-state-after-round-(N-1)` artifact (`loop-state.json`, `candidate.bundle`,
@@ -39,7 +41,15 @@ This directory, `.github/workflows/trulyopen-release.yml` and the reusable
    --compact`, and committed as a new candidate. Every RoundJob verifies the candidate,
    clean-round or repaired, in a no-secret clean environment before recording state. A clean
    round on the final candidate stops the chain (`continue=false`); findings automatically
-   continue to the next RoundJob until the target/max policy is met. Each RoundJob uploads a
+   continue to the next RoundJob until the target/max policy is met. Reaching the configured
+   maximum with real findings after complete repair/verification/commit/state recording is a
+   terminal `exhausted` state (`audit_status=exhausted`, `exhausted=true`, `passed=false`,
+   `release_eligible=true`, `clean_round=null`, `clean_sha=null`) and is releasable without
+   pretending a clean audit occurred; report, verification, infrastructure, or incomplete-state
+   failures still fail closed and are never converted to `exhausted`. State records
+   `exhausted`, `audit_status` (`in_progress|clean|exhausted`), `release_eligible` and
+   `resumes[]`, while metadata records the same terminal fields plus `resume_run_id` and
+   `resume_from_round`; historical clean/pass metadata remains accepted. Each RoundJob uploads a
    unique cumulative state artifact `trulyopen-state-after-round-N` and a per-round sanitized
    report artifact `trulyopen-audit-report-round-N`; sanitized reports contain candidate SHA,
    round, findings, repair summary, retained justifications and status (never API keys, tokens,
@@ -53,15 +63,26 @@ This directory, `.github/workflows/trulyopen-release.yml` and the reusable
    Before upload, `audit-gate.mjs prune` validates every allowlisted report/summary/repair/
    diagnostic/index file against the loop state, rejects symlinks and extra/missing/forged
    files, and rewrites canonical sanitized content.
-5. `finalize_audit` downloads every state and per-round report artifact, verifies contiguous
-   round history, SHA linkage, target/max limits, metadata and automation hashes, cross-checks
-   per-round reports against the cumulative state, rejects symlinks/extra/missing files,
-   re-runs `audit-gate.mjs prune` and `audit-gate.mjs final-gate`, and publishes the final
-   `trulyopen-audit-report` and `trulyopen-candidate` artifacts plus `source_sha`, `audit_sha`,
-   `audit_rounds_completed`, `audit_clean_round`, `candidate` and `automation_sha` outputs. The
-   final gate requires at least 5 successful rounds, a clean last round, and
-   `audit_sha == SOURCE_SHA`; any commit after the last audit invalidates it, and failure is
-   fail-closed so no push/build/publish can start. A separate `verify_candidate` job then
+5. `finalize_audit` downloads every state and per-round report artifact (and, for resumed runs,
+   the `trulyopen-resume-history` artifact), verifies contiguous round history, SHA linkage,
+   target/max limits, metadata and automation hashes, cross-checks per-round reports against
+   the cumulative state, rejects symlinks/extra/missing files, re-runs `audit-gate.mjs prune`
+   and `audit-gate.mjs final-gate`, and publishes the final `trulyopen-audit-report`,
+   `trulyopen-candidate` and `trulyopen-final-metadata` artifacts plus `source_sha`, `audit_sha`,
+   `audit_rounds_completed`, `audit_clean_round`, `audit_status`, `release_eligible`,
+   `exhausted`, `audit_max_rounds`, `audit_target_rounds`, `resume_run_id`, `resume_from_round`,
+   `candidate`, `automation_sha` and `automation_runtime` outputs. The final gate accepts either
+   a clean pass at or above the target (with `clean_round == rounds_completed`
+   and `exhausted=false`) or an explicit exhausted terminal at exactly `max` with real findings
+   (`rounds_completed == max`, `clean_round` empty, `exhausted=true`) and requires
+   `audit_sha == SOURCE_SHA` in both cases. Historical rounds keep their original recorded
+   automation hashes and metadata while rounds executed after a resume use the current
+   automation; `finalize_audit` validates historical rounds without assuming current-run job
+   outputs exist and validates current rounds strictly. Any commit after the last audit
+   invalidates it, and report, verification, infrastructure, or state failures remain
+   fail-closed so no push/build/publish can start. Downstream `verify_candidate`, `push_source`,
+   `build_bundle`, desktop build and `publish` gates require `release_eligible=true` and a
+   consistent clean or exhausted terminal state. A separate `verify_candidate` job then
    re-runs the full verification suite on a clean checkout from the finalized candidate bundle
    in a fresh runner (no secrets) and re-checks the audit/SHA gate. Only after that passes does
    `push_source` push the verified commit from a clean repository with no hooks and an askpass
@@ -121,17 +142,39 @@ jobs fetch source and release assets without credentials.
   independent audit rounds, final SHA gate, and clean verification before building.
 - **Re-run the agent for a tag / replace a release:** dispatch with `force: true` (the audit loop
   still runs in full before anything is pushed, built or published).
+- **Resume a failed or interrupted audit chain:** dispatch with `resume_run_id: "<run-id>"` (the
+  numeric GitHub Actions run id of a completed `trulyopen-release.yml` run in this repository;
+  non-numeric/missing run ids are rejected). The `resume` job validates the source run's path
+  (`.github/workflows/trulyopen-release.yml`), repository and completed status through the
+  GitHub API, lists its artifacts with pagination, rejects missing, duplicate, expired,
+  malformed or mismatched state/report/history artifacts, downloads the
+  `trulyopen-state-after-round-*` and `trulyopen-audit-report-round-*` artifacts plus (for a
+  chained resume) `trulyopen-resume-history`, merges and validates the contiguous chain,
+  checks the source base/tag/target/max compatibility, verifies the restored candidate's
+  ancestry/protected paths/lifecycle scripts/hidden flags, and restores the highest validated
+  state K as `trulyopen-state-after-round-K` plus `trulyopen-resume-history`. The initial agent
+  (`prepare`) and successful rounds `1..K` are skipped, round `K+1` is rerun when no state
+  `K+1` exists, and a terminal source state (clean or exhausted) proceeds directly to
+  `finalize_audit` after restore. Resume never silently falls back to a fresh run: any source
+  validation or artifact failure stops the run. `trulyopen-resume-history` carries provenance
+  and historical states/reports so that multiple chained resumes preserve every historical
+  automation hash/metadata while new rounds record the current automation; provenance is
+  recorded in state `resumes[]`, metadata, and final records. Source artifacts expire with the
+  workflow's 7-day artifact retention.
 
 ## Failure handling
 
 If the initial agent, any audit RoundJob, report validation, repair, per-round verification,
-`finalize_audit`, clean verification or any build fails (including a job timeout/cancellation),
-`notify_failure` opens (or comments on) an issue titled `trulyopen release failed: vX.Y.Z` (or
-`resolve` if resolution fails). Nothing is built or published on failure. Failed RoundJobs
-always upload sanitized failure diagnostics and the per-round sanitized report artifact; the
-final `trulyopen-audit-report` artifact is uploaded after the audit history is finalized. Fix
-the problem, close the issue, and dispatch manually (`force: true` if a published release already
-exists). A leftover draft release from a partial publish is deleted by `notify_failure` and
+`resume` validation, `audit_context`, `finalize_audit`, clean verification or any build fails
+(including a job timeout/cancellation), `notify_failure` opens (or comments on) an issue titled
+`trulyopen release failed: vX.Y.Z` (or `resolve` if resolution fails). Nothing is built or
+published on failure, and exhausted terminals are only accepted at the configured maximum with
+complete validated state; infrastructure/report/verify failures still fail closed. Failed
+RoundJobs always upload sanitized failure diagnostics and the per-round sanitized report artifact;
+the final `trulyopen-audit-report` and `trulyopen-final-metadata` artifacts are uploaded after
+the audit history is finalized. Fix the problem, close the issue, and dispatch manually
+(`force: true` if a published release already exists), or use `resume_run_id` to continue from
+a completed run's validated state when artifacts are still retained. A leftover draft release from a partial publish is deleted by `notify_failure` and
 replaced automatically on the next attempt; a `force` replacement uploads and verifies its
 staged draft before deleting the old published release. A successful publish closes the matching
 issue.
@@ -219,7 +262,10 @@ issue.
 - Artifact/state flow: `prepare` uploads `trulyopen-state-after-round-0`; each RoundJob downloads
   the previous state, uploads the cumulative `trulyopen-state-after-round-N` plus its
   `trulyopen-audit-report-round-N` report (and sanitized failure diagnostics on failure);
-  `finalize_audit` downloads all state/report artifacts, validates the contiguous chain, and
-  uploads `trulyopen-audit-report` and `trulyopen-candidate` for `verify_candidate` and later
-  jobs. Every RoundJob call maps only the controlled agent secret explicitly (no
-  `secrets: inherit`) and runs with read-only `actions`/`contents` permissions.
+  a `resume` run uploads restored `trulyopen-state-after-round-K` and
+  `trulyopen-resume-history` (provenance, prior states/reports); `finalize_audit` downloads all
+  state/report artifacts plus resume history, merges and validates the contiguous chain, and
+  uploads `trulyopen-audit-report`, `trulyopen-final-metadata` and `trulyopen-candidate` for
+  `verify_candidate` and later jobs. Every RoundJob call maps only the controlled agent secret
+  explicitly (no `secrets: inherit`) and runs with read-only `actions`/`contents` permissions;
+  `prepare`/`resume`/`audit_context` never receive the agent secret.
