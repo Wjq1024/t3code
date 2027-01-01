@@ -673,10 +673,38 @@ NodeTest.test(
   () => {
     expectError(
       mutate(
-        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context, finalize_audit]\n    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success'",
-        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context]\n    if: needs.audit_context.result == 'success'",
+        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context, finalize_audit]\n    if: >-\n      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success'",
+        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context]\n    if: >-\n      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success'",
       ),
       "verify_candidate must depend on audit_context and finalize_audit",
+    );
+    expectError(
+      mutate(
+        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context, finalize_audit]\n    if: >-\n      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success'",
+        "  verify_candidate:\n    name: Verify candidate in clean checkout\n    needs: [resolve, audit_context, finalize_audit]\n    if: >-\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success'",
+      ),
+      "verify_candidate must not be skipped by skipped historical rounds",
+    );
+    expectError(
+      mutate(
+        "  push_source:\n    name: Push verified trulyopen branch\n    needs: [resolve, audit_context, finalize_audit, verify_candidate]\n    if: >-\n      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success'",
+        "  push_source:\n    name: Push verified trulyopen branch\n    needs: [resolve, audit_context, finalize_audit, verify_candidate]\n    if: >-\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success'",
+      ),
+      "push_source must not be skipped by skipped historical rounds",
+    );
+    expectError(
+      mutate(
+        "  build_bundle:\n    name: Build JS bundle\n    needs: [resolve, audit_context, finalize_audit, verify_candidate, push_source]\n    if: >-\n      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&\n      needs.push_source.result == 'success'",
+        "  build_bundle:\n    name: Build JS bundle\n    needs: [resolve, audit_context, finalize_audit, verify_candidate, push_source]\n    if: >-\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&\n      needs.push_source.result == 'success'",
+      ),
+      "build_bundle must not be skipped by skipped historical rounds",
+    );
+    expectError(
+      mutate(
+        "  desktop_mac_arm64:\n    name: Desktop macOS arm64\n    needs: [resolve, audit_context, finalize_audit, build_bundle]\n    if: >-\n      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.build_bundle.result == 'success'",
+        "  desktop_mac_arm64:\n    name: Desktop macOS arm64\n    needs: [resolve, audit_context, finalize_audit, build_bundle]\n    if: >-\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.build_bundle.result == 'success'",
+      ),
+      "desktop_mac_arm64 must not be skipped by skipped historical rounds",
     );
     expectError(
       mutate(
@@ -715,8 +743,8 @@ NodeTest.test(
     );
     expectError(
       mutate(
-        "      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&",
-        "      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&",
+        "      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.finalize_audit.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&\n      needs.push_source.result == 'success' &&\n      needs.build_bundle.result == 'success' &&",
+        "      !failure() && !cancelled() &&\n      needs.audit_context.result == 'success' &&\n      needs.verify_candidate.result == 'success' &&\n      needs.push_source.result == 'success' &&\n      needs.build_bundle.result == 'success' &&",
       ),
       "publish must gate on finalize success",
     );

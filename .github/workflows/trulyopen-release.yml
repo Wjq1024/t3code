@@ -2914,7 +2914,10 @@ jobs:
   verify_candidate:
     name: Verify candidate in clean checkout
     needs: [resolve, audit_context, finalize_audit]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -3155,7 +3158,11 @@ jobs:
   push_source:
     name: Push verified trulyopen branch
     needs: [resolve, audit_context, finalize_audit, verify_candidate]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.verify_candidate.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.verify_candidate.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -3289,7 +3296,12 @@ jobs:
   build_bundle:
     name: Build JS bundle
     needs: [resolve, audit_context, finalize_audit, verify_candidate, push_source]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.verify_candidate.result == 'success' && needs.push_source.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.verify_candidate.result == 'success' &&
+      needs.push_source.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -3489,7 +3501,11 @@ jobs:
   desktop_mac_arm64:
     name: Desktop macOS arm64
     needs: [resolve, audit_context, finalize_audit, build_bundle]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -3515,7 +3531,11 @@ jobs:
   desktop_mac_x64:
     name: Desktop macOS x64
     needs: [resolve, audit_context, finalize_audit, build_bundle]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -3540,7 +3560,11 @@ jobs:
   desktop_linux_x64:
     name: Desktop Linux x64
     needs: [resolve, audit_context, finalize_audit, build_bundle]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -3566,7 +3590,11 @@ jobs:
   desktop_linux_arm64:
     name: Desktop Linux arm64
     needs: [resolve, audit_context, finalize_audit, build_bundle]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -3591,7 +3619,11 @@ jobs:
   desktop_win_x64:
     name: Desktop Windows x64
     needs: [resolve, audit_context, finalize_audit, build_bundle]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
@@ -3617,7 +3649,11 @@ jobs:
   desktop_win_arm64:
     name: Desktop Windows arm64
     needs: [resolve, audit_context, finalize_audit, build_bundle]
-    if: needs.audit_context.result == 'success' && needs.finalize_audit.result == 'success' && needs.build_bundle.result == 'success'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.audit_context.result == 'success' &&
+      needs.finalize_audit.result == 'success' &&
+      needs.build_bundle.result == 'success'
     uses: ./.github/workflows/release-desktop.yml
     with:
       version: ${{ needs.resolve.outputs.version }}

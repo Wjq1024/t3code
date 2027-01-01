@@ -2282,6 +2282,12 @@ export function validateWorkflowText(text, roundText) {
     );
     requirePattern(
       errors,
+      "verify_candidate must not be skipped by skipped historical rounds",
+      verifyCandidate,
+      /!failure\(\) && !cancelled\(\)/,
+    );
+    requirePattern(
+      errors,
       "verify_candidate must have contents: read",
       verifyCandidate,
       /contents:\s*read/,
@@ -2486,6 +2492,12 @@ export function validateWorkflowText(text, roundText) {
     );
     requirePattern(
       errors,
+      "push_source must not be skipped by skipped historical rounds",
+      pushSource,
+      /!failure\(\) && !cancelled\(\)/,
+    );
+    requirePattern(
+      errors,
       "push_source must require release eligibility",
       pushSource,
       /RELEASE_ELIGIBLE:-\}" != "true"/,
@@ -2586,6 +2598,12 @@ export function validateWorkflowText(text, roundText) {
       "build_bundle must gate on audit_context success",
       build,
       /needs\.audit_context\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      "build_bundle must not be skipped by skipped historical rounds",
+      build,
+      /!failure\(\) && !cancelled\(\)/,
     );
     requirePattern(
       errors,
@@ -2786,6 +2804,12 @@ export function validateWorkflowText(text, roundText) {
       `${job} must gate on audit_context success`,
       block,
       /needs\.audit_context\.result == 'success'/,
+    );
+    requirePattern(
+      errors,
+      `${job} must not be skipped by skipped historical rounds`,
+      block,
+      /!failure\(\) && !cancelled\(\)/,
     );
     requirePattern(
       errors,
