@@ -3926,10 +3926,22 @@ jobs:
             echo
           } > "$notes"
           if gh api "repos/${UPSTREAM_REPOSITORY}/releases/tags/${UPSTREAM_TAG}" --jq '.body // ""' > "$RUNNER_TEMP/upstream-notes.md" 2>/dev/null; then
-            cat "$RUNNER_TEMP/upstream-notes.md" >> "$notes"
+            upstream_bytes="$(wc -c < "$RUNNER_TEMP/upstream-notes.md")"
+            if (( upstream_bytes > 100000 )); then
+              head -c 100000 "$RUNNER_TEMP/upstream-notes.md" | iconv -f UTF-8 -t UTF-8 -c >> "$notes"
+              printf '\n\nRelease notes truncated to fit GitHub limits; see the upstream release for full notes.\n' >> "$notes"
+            else
+              cat "$RUNNER_TEMP/upstream-notes.md" >> "$notes"
+            fi
           else
             echo "::notice::Could not fetch upstream release notes for ${UPSTREAM_TAG}; using the summary only."
             echo "See the upstream release for changelog details." >> "$notes"
+          fi
+          notes_bytes="$(wc -c < "$notes")"
+          if (( notes_bytes > 120000 )); then
+            head -c 110000 "$notes" | iconv -f UTF-8 -t UTF-8 -c > "$RUNNER_TEMP/release-notes-truncated.md"
+            printf '\n\nRelease notes truncated to fit GitHub limits.\n' >> "$RUNNER_TEMP/release-notes-truncated.md"
+            mv "$RUNNER_TEMP/release-notes-truncated.md" "$notes"
           fi
 
       - name: Publish GitHub release

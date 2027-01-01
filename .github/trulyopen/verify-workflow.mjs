@@ -2760,6 +2760,13 @@ export function validateWorkflowText(text, roundText) {
       publish,
       /grep -ralE '[^']*posthog\\\.com/,
     );
+    const prepareNotes = stepByName(publish, "Prepare release notes");
+    requirePattern(
+      errors,
+      "publish must bound release notes below GitHub's size limit",
+      prepareNotes,
+      /upstream_bytes > 100000[\s\S]{0,300}?head -c 100000[\s\S]{0,800}?Release notes truncated[\s\S]{0,500}?notes_bytes > 120000[\s\S]{0,500}?head -c 110000/,
+    );
     requirePattern(
       errors,
       "publish must create release tags through authenticated git push with askpass",

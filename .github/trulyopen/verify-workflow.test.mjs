@@ -764,6 +764,13 @@ NodeTest.test(
     );
     expectError(
       mutate(
+        'head -c 100000 "$RUNNER_TEMP/upstream-notes.md" | iconv',
+        'cat "$RUNNER_TEMP/upstream-notes.md"',
+      ),
+      "publish must bound release notes below GitHub's size limit",
+    );
+    expectError(
+      mutate(
         'git -c credential.helper= -c core.hooksPath=/dev/null push "https://github.com/${GITHUB_REPOSITORY}.git" "${sha}:refs/tags/${tag}" --force',
         "true",
       ),
