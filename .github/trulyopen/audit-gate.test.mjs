@@ -1401,3 +1401,59 @@ NodeTest.test(
     NodeAssert.equal(clean.status, 0, clean.stderr);
   },
 );
+
+NodeTest.test(
+  "prune accepts a round whose real findings are reported in only some dimensions",
+  () => {
+    const scratch = makeTemp();
+    const reportRoot = NodePath.join(scratch, "audit-report");
+    const roundDir = writeRoundReports(reportRoot, 1, SHA_A, { issues: true });
+    runEvaluate(roundDir, 1, SHA_A, scratch);
+    writeJson(NodePath.join(roundDir, "diagnostics.json"), {
+      round: 1,
+      candidate_sha: SHA_A,
+      generated_at: "2027-01-01T00:00:00Z",
+      all_succeeded: true,
+      dimensions: DIMENSIONS.map((dimension) => ({
+        dimension,
+        started_at: "2027-01-01T00:00:00Z",
+        ended_at: "2027-01-01T00:00:01Z",
+        duration_seconds: 1,
+        exit_code: 0,
+        timed_out: false,
+        status: "ok",
+        category: "ok",
+      })),
+    });
+    const stateFile = NodePath.join(scratch, "loop-state.json");
+    const repairFiles = NodePath.join(scratch, "repaired-files.txt");
+    NodeFS.writeFileSync(repairFiles, "apps/example.ts\n");
+    const recorded = runRecordRound({
+      stateFile,
+      reportRoot,
+      round: 1,
+      target: 5,
+      max: 10,
+      auditedSha: SHA_A,
+      head: SHA_B,
+      issues: true,
+      repairFiles,
+      githubOutput: NodePath.join(scratch, "record.out"),
+    });
+    NodeAssert.equal(recorded.status, 0, recorded.stderr);
+    const pruned = runCli([
+      "prune",
+      "--dir",
+      reportRoot,
+      "--state",
+      stateFile,
+      "--fail-on-removed",
+      "true",
+    ]);
+    NodeAssert.equal(pruned.status, 0, pruned.stderr);
+    const summary = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(roundDir, "summary.json"), "utf8"),
+    );
+    NodeAssert.equal(summary.issues_found, true);
+  },
+);

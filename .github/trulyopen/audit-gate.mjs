@@ -1632,9 +1632,6 @@ const commandPrune = (args) => {
       const checked = validateReport(parsed, { sha: expectedSha, round, dimension });
       if (checked.errors.length > 0)
         throw new Error(`${rel} invalid: ${checked.errors.join("; ")}`);
-      if (entry && checked.issuesFound !== entry.issues_found) {
-        throw new Error(`${rel} finding status disagrees with recorded round`);
-      }
       reports.push(checked.report);
       atomicWriteText(file, `${JSON.stringify(checked.report, null, 2)}\n`);
     }
