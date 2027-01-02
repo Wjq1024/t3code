@@ -1118,6 +1118,11 @@ export function validateWorkflowText(text, roundText) {
     text,
     /^run-name:\s*TrulyOpen release \$\{\{\s*inputs\.upstream_tag \|\| 'latest'\s*\}\}\s*$/m,
   );
+  const resolve = jobBlock(text, "resolve");
+  if (!resolve) errors.push("resolve job is missing");
+  if (resolve && !resolve.includes("-nightly\\.[0-9]{8}\\.[0-9]+$")) {
+    errors.push("resolve must allow manual nightly upstream tags");
+  }
   requirePattern(
     errors,
     "workflow must be triggered by workflow_dispatch only",
@@ -1525,6 +1530,9 @@ export function validateWorkflowText(text, roundText) {
   const resume = jobBlock(text, "resume");
   if (!resume) errors.push("resume job is missing");
   if (resume) {
+    if (!resume.includes("(-nightly\\.[0-9]{8}\\.[0-9]+)?")) {
+      errors.push("resume must validate nightly upstream tags");
+    }
     const resumeHead = resume.split("    steps:")[0];
     requirePattern(
       errors,
@@ -2001,6 +2009,9 @@ export function validateWorkflowText(text, roundText) {
   const finalizeAudit = jobBlock(text, "finalize_audit");
   if (!finalizeAudit) errors.push("finalize_audit job is missing");
   if (finalizeAudit) {
+    if (!finalizeAudit.includes("(-nightly\\.[0-9]{8}\\.[0-9]+)?")) {
+      errors.push("finalize_audit must validate nightly upstream tags");
+    }
     for (let n = 1; n <= MAX_AUDIT_ROUNDS; n += 1) {
       if (!finalizeAudit.includes(`audit_round_${n}`))
         errors.push(`finalize_audit must depend on audit_round_${n}`);
@@ -2796,6 +2807,15 @@ export function validateWorkflowText(text, roundText) {
       "asset",
     ]) {
       if (!publish.includes(marker)) errors.push(`publish safety marker missing: ${marker}`);
+    }
+    for (const marker of [
+      'release_title_prefix="T3 Code Nightly"',
+      "-F prerelease=true",
+      "-f make_latest=false",
+    ]) {
+      if (!publish.includes(marker)) {
+        errors.push(`publish must mark nightly releases as prereleases: ${marker}`);
+      }
     }
   }
 

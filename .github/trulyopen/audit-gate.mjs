@@ -2261,7 +2261,7 @@ const RESUME_PROVENANCE_KEYS = [
   "upstream_tag",
 ];
 const RESUME_PROVENANCE_ROUND_KEYS = ["automation_runtime", "automation_sha", "round"];
-const VERSION_TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
+const VERSION_TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-nightly\.[0-9]{8}\.[0-9]+)?$/;
 
 const validateSourceResumeHistory = (root, expected) => {
   assertSafeDirectoryTree(root, "source resume history artifact");

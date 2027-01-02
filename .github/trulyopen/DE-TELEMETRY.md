@@ -1,9 +1,10 @@
 # trulyopen de-telemetry task
 
-You are working in a clean checkout of an official stable T3 Code release (`pingdotgg/t3code`,
-tag `vX.Y.Z`). The fork keeps T3 Code's features but removes telemetry, outbound diagnostics and
-auto-updates from the shipped web/server/desktop product. Apply the changes below to this
-checkout. The workflow commits and builds your result; do not commit, push, or edit git history.
+You are working in a clean checkout of an official T3 Code release (`pingdotgg/t3code`, stable
+tag `vX.Y.Z` or one-off nightly tag `vX.Y.Z-nightly.YYYYMMDD.NNNN`). The fork keeps T3 Code's
+features but removes telemetry, outbound diagnostics and auto-updates from the shipped
+web/server/desktop product. Apply the changes below to this checkout. The workflow commits and
+builds your result; do not commit, push, or edit git history.
 
 Dependencies are already installed (`node_modules` exists, `./node_modules/.bin/vp` works). The
 task is complete only when every gate in "Verification" passes.
@@ -323,9 +324,10 @@ releases, never upstream `pingdotgg/t3code`:
   guidance with the fork's raw trulyopen install scripts or GitHub Releases links. Do not leave
   `t3.codes/install`, `t3.codes/download`, `pingdotgg/t3code` or `npx t3@` in those four files.
 
-The workflow publishes fork releases under the same `vX.Y.Z` tag as upstream, so version-based
-archive URLs (`/releases/download/vX.Y.Z/t3-X.Y.Z-<platform>.tar.gz` plus `SHA256SUMS`) resolve
-to the fork's own telemetry-free CLI archives. Update upstream tests that assert the old
+The workflow publishes fork releases under the same version tag as upstream (stable `vX.Y.Z`
+or a manual nightly prerelease `vX.Y.Z-nightly.YYYYMMDD.NNNN`), so version-based archive URLs
+(`/releases/download/vX.Y.Z/t3-X.Y.Z-<platform>.tar.gz` plus `SHA256SUMS`, using the matching
+version string for a nightly tag) resolve to the fork's own telemetry-free CLI archives. Update upstream tests that assert the old
 `pingdotgg/t3code` repository, publish feed or mock-update behavior (for example
 `apps/server/src/cli/update.test.ts`, `scripts/build-desktop-artifact.test.ts`,
 `apps/desktop/src/updates/DesktopUpdates.test.ts`,
@@ -442,7 +444,8 @@ files, or scripts outside the allowlist):
   `apps/marketing/src/components/home/DownloadButtons.astro`, `apps/marketing/src/lib/site.ts`,
   `apps/marketing/src/pages/llms.txt.ts`, `apps/docs/blume.config.ts`: point release/download
   feeds and links at `Wjq1024/t3code`; remove upstream `pingdotgg/t3code` feeds and nightly CLI
-  rows that contradict the fork's stable-only policy.
+  rows that contradict the fork's stable-only default channel policy (a manually dispatched
+  nightly tag builds a GitHub prerelease without adding a nightly update channel or feed).
 - `apps/marketing/src/pages/privacy-policy.astro`, `apps/web/src/legalLinks.ts`,
   `apps/mobile/src/features/settings/lib/legal-document-url.ts`,
   `apps/mobile-nitro/src/features/settings/AboutScreens.tsx`: replace/update stale upstream

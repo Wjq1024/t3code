@@ -79,6 +79,34 @@ NodeTest.test("real top-level and reusable round workflows pass all static invar
   );
 });
 
+NodeTest.test("manual nightly releases are supported as prereleases", () => {
+  expectError(
+    mutate(
+      "            nightly_re='^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]{8}\\.[0-9]+$'\n",
+      "",
+    ),
+    "resolve must allow manual nightly upstream tags",
+  );
+  expectError(
+    mutate(
+      '[[ "$UPSTREAM_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+(-nightly\\.[0-9]{8}\\.[0-9]+)?$ ]] || fail "Invalid upstream tag."',
+      '[[ "$UPSTREAM_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || fail "Invalid upstream tag."',
+    ),
+    "resume must validate nightly upstream tags",
+  );
+  expectError(
+    mutate(
+      '[[ "$UPSTREAM_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+(-nightly\\.[0-9]{8}\\.[0-9]+)?$ ]] || fail "Invalid upstream tag input."',
+      '[[ "$UPSTREAM_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || fail "Invalid upstream tag input."',
+    ),
+    "finalize_audit must validate nightly upstream tags",
+  );
+  expectError(
+    mutate('"T3 Code Nightly"', '"T3 Code"'),
+    "publish must mark nightly releases as prereleases",
+  );
+});
+
 NodeTest.test("fewer than 5 rounds, a low target, or an uncapped maximum cannot pass", () => {
   expectError(
     mutate('        default: "5"', '        default: "4"'),

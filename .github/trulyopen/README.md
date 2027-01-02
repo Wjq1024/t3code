@@ -5,7 +5,11 @@ This directory, `.github/workflows/trulyopen-release.yml` and the reusable
 
 1. On manual `workflow_dispatch` (or a workflow dispatched by an external scheduler), the
    workflow asks GitHub for the latest stable release of `pingdotgg/t3code` (`vX.Y.Z`, excluding
-   nightly/preview prereleases).
+   nightly/preview prereleases). Operators may also pass an explicit `upstream_tag`, including a
+   one-off nightly tag such as `v0.1.19-nightly.20270102.7171`; nightly runs go through the same
+   de-telemetry, audit, verification and build gates and publish as a GitHub prerelease with
+   `make_latest=false`, so they never move the fork's latest stable release. The scheduler
+   automatically selects stable releases only.
 2. If `vX.Y.Z` does not exist in this fork yet, a GitHub Actions job checks out the upstream
    release tag and runs an OpenCode agent against `.github/trulyopen/DE-TELEMETRY.md` (or checks
    out a previously generated `trulyopen` commit / `source_ref`; the independent audit rounds still
@@ -140,6 +144,12 @@ jobs fetch source and release assets without credentials.
   `skip_agent: true`, `source_ref: trulyopen`, `upstream_tag: vX.Y.Z` (the tag the branch is
   based on). The workflow checks that the ref descends from the upstream tag and still runs all
   independent audit rounds, final SHA gate, and clean verification before building.
+- **Nightly prerelease:** dispatch with `upstream_tag: vX.Y.Z-nightly.YYYYMMDD.NNNN`. The
+  workflow accepts the matching upstream nightly prerelease, runs the full pipeline, marks the
+  fork release as a prerelease, and does not change `latest`. Because `GITHUB_TOKEN` in this fork
+  cannot create tags for commits whose workflow tree differs from `main`, either pre-create the
+  tag at the audited candidate SHA or let the scheduler token helper create it after
+  `push_source` succeeds; the publish job reuses an existing matching tag.
 - **Re-run the agent for a tag / replace a release:** dispatch with `force: true` (the audit loop
   still runs in full before anything is pushed, built or published).
 - **Resume a failed or interrupted audit chain:** dispatch with `resume_run_id: "<run-id>"` (the
@@ -217,10 +227,12 @@ issue.
   fork workflows whose files keep a `schedule` trigger shortly after they are enabled, which
   interrupts long release runs. Trigger it from an external scheduler with the REST dispatch API
   or from the **Actions** tab; keep the `TrulyOpen release` workflow enabled there.
-- Release naming stays compatible: the published Git tag is `vX.Y.Z` (for example `v0.1.18`)
-  and the release title is `T3 Code X.Y.Z (trulyopen)`; it is intentionally not renamed to
-  `vX.Y.Z-trulyopen`, because built-in CLI/server version discovery, update URLs and install
-  scripts resolve assets by the upstream-compatible `vX.Y.Z` tag.
+- Release naming stays compatible: the published Git tag is the upstream tag (`vX.Y.Z` for
+  stable, or `vX.Y.Z-nightly.YYYYMMDD.NNNN` for a manual nightly run) and the release title is
+  `T3 Code X.Y.Z (trulyopen)` for stable or `T3 Code Nightly X.Y.Z-nightly... (trulyopen)` for
+  nightly; it is intentionally not renamed to `vX.Y.Z-trulyopen`, because built-in CLI/server
+  version discovery, update URLs and install scripts resolve assets by the upstream-compatible
+  tag.
 - The upstream tag is built with `release_channel: preview` to skip upstream signing
   requirements; macOS and Windows installers are therefore unsigned and carry no updater feed.
   Desktop auto-updates are hard-disabled in production (only the explicit local

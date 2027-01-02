@@ -1388,6 +1388,57 @@ NodeTest.test(
   },
 );
 
+NodeTest.test("validate-state accepts nightly release tags and rejects malformed suffixes", () => {
+  const scratch = makeTemp();
+  const automationSha = "1".repeat(64);
+  const automationRuntime = "2".repeat(64);
+  const nightlyTag = "v0.1.19-nightly.20270102.7171";
+  const statePath = NodePath.join(scratch, "state.json");
+  const metadataPath = NodePath.join(scratch, "metadata.json");
+  writeJson(statePath, initialState(5, 10));
+  writeJson(metadataPath, {
+    round: 0,
+    target: 5,
+    max: 10,
+    upstream_tag: nightlyTag,
+    upstream_base_sha: SHA_A,
+    initial_candidate_sha: SHA_B,
+    head_sha: SHA_B,
+    audited_sha: SHA_B,
+    automation_sha: automationSha,
+    automation_runtime: automationRuntime,
+  });
+  const argsFor = (upstreamTag) => [
+    "validate-state",
+    "--state",
+    statePath,
+    "--metadata",
+    metadataPath,
+    "--expected-round",
+    "0",
+    "--expected-head",
+    SHA_B,
+    "--target",
+    "5",
+    "--max",
+    "10",
+    "--automation-sha",
+    automationSha,
+    "--automation-runtime",
+    automationRuntime,
+    "--upstream-tag",
+    upstreamTag,
+    "--upstream-base-sha",
+    SHA_A,
+    "--initial-sha",
+    SHA_B,
+  ];
+  const valid = runCli(argsFor(nightlyTag));
+  NodeAssert.equal(valid.status, 0, valid.stderr);
+  const invalid = runCli(argsFor("v0.1.19-nightly.2027.1"));
+  NodeAssert.notEqual(invalid.status, 0);
+});
+
 NodeTest.test(
   "prune fail-on-removed rejects unexpected files instead of silently accepting them",
   () => {

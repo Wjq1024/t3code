@@ -1,14 +1,15 @@
 name: TrulyOpen release
 run-name: TrulyOpen release ${{ inputs.upstream_tag || 'latest' }}
 
-# Watches pingdotgg/t3code for a new stable release (vX.Y.Z), removes telemetry and related
-# outbound reporting with an agent, verifies the result, builds the Windows/macOS/Linux desktop
-# apps and CLI archives, and publishes them as vX.Y.Z (title marks trulyopen) in this fork.
+# Builds a telemetry-free release from a pingdotgg/t3code tag (latest stable by default, or an
+# explicitly requested stable/nightly tag), audits the result, builds the Windows/macOS/Linux
+# desktop apps and CLI archives, and publishes them in this fork. Nightly tags are published as
+# prereleases and never become the latest stable release.
 on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: "Upstream stable release tag to process (vX.Y.Z). Defaults to the latest stable release."
+        description: "Upstream release tag to process (stable vX.Y.Z or nightly vX.Y.Z-nightly.YYYYMMDD.NNNN). Defaults to the latest stable release."
         required: false
         type: string
       skip_agent:
@@ -125,13 +126,21 @@ jobs:
 
           if [[ -n "${UPSTREAM_TAG_INPUT}" ]]; then
             tag="${UPSTREAM_TAG_INPUT}"
-            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::upstream_tag must be a stable tag like v0.1.18 (got '$tag')."
+            nightly_re='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
+            tag_re='^v[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]{8}\.[0-9]+)?$'
+            if [[ ! "$tag" =~ $tag_re ]]; then
+              echo "::error::upstream_tag must be a stable tag like v0.1.18 or a nightly tag like v0.1.19-nightly.20270102.7171 (got '$tag')."
               exit 1
             fi
             release_json="$(gh api "repos/${UPSTREAM_REPOSITORY}/releases/tags/${tag}")"
-            if [[ "$(jq -r '.draft // false' <<< "$release_json")" == "true" || "$(jq -r '.prerelease // false' <<< "$release_json")" == "true" ]]; then
-              echo "::error::${tag} is not a published stable release."
+            draft="$(jq -r '.draft // false' <<< "$release_json")"
+            prerelease="$(jq -r '.prerelease // false' <<< "$release_json")"
+            if [[ "$draft" == "true" ]]; then
+              echo "::error::${tag} is not a published release."
+              exit 1
+            fi
+            if [[ "$prerelease" == "true" && ! "$tag" =~ $nightly_re ]]; then
+              echo "::error::${tag} is a prerelease; only stable or nightly tags may be requested manually."
               exit 1
             fi
           else
@@ -642,8 +651,8 @@ jobs:
           check_automation
           prompt="$AUTOMATION_DIR/prompt.md"
           cat > "$prompt" <<'PROMPT'
-          You are the trulyopen release agent working in a clean checkout of an official stable
-          T3 Code release tag. Your job is to remove all product telemetry, automatic outbound
+          You are the trulyopen release agent working in a clean checkout of an official T3 Code
+          release tag (stable or nightly). Your job is to remove all product telemetry, automatic outbound
           reporting, relay tracing, and automatic updates from this checkout, while preserving
           allowed product functionality, and to make every required verification gate pass.
 
@@ -1336,7 +1345,7 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
           [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]] || fail "Invalid resume_run_id."
-          [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid upstream tag."
+          [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]{8}\.[0-9]+)?$ ]] || fail "Invalid upstream tag."
           [[ "$RELEASE_TAG" == "$UPSTREAM_TAG" ]] || fail "Release tag does not match upstream tag."
           [[ "$TARGET_ROUNDS" =~ ^(5|6|7|8|9|10)$ ]] || fail "Invalid target rounds."
           run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RESUME_RUN_ID}")"
@@ -2481,7 +2490,7 @@ jobs:
           [[ "$actual_tree" =~ ^[0-9a-f]{64}$ ]] || fail "Could not hash staged automation files."
           [[ "$actual_tree" == "$EXPECTED_AUTOMATION_SHA" ]] || fail "Staged automation files differ from the prepared run."
           [[ "$EXPECTED_AUTOMATION_RUNTIME" =~ ^[0-9a-f]{64}$ ]] || fail "Prepared automation runtime digest is invalid."
-          [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid upstream tag input."
+          [[ "$UPSTREAM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]{8}\.[0-9]+)?$ ]] || fail "Invalid upstream tag input."
           [[ "$RELEASE_TAG" == "$UPSTREAM_TAG" ]] || fail "Release tag does not match upstream tag."
           [[ "$UPSTREAM_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid upstream base SHA input."
           [[ "$INITIAL_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid initial candidate SHA input."
@@ -3842,7 +3851,7 @@ jobs:
           for name in "${expected[@]}"; do
             [[ -f "$name" ]] || { echo "::error::Missing expected release asset: $name"; exit 1; }
           done
-          appimages=( T3-Code-*.AppImage )
+          appimages=( T3-Code-"${VERSION}"-*.AppImage )
           if (( ${#appimages[@]} != 2 )); then
             echo "::error::Expected exactly two AppImage architectures, found: ${appimages[*]:-none}"
             exit 1
@@ -3957,6 +3966,11 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          nightly_tag_re='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
+          is_nightly=false
+          if [[ "${RELEASE_TAG}" =~ $nightly_tag_re ]]; then is_nightly=true; fi
+          release_title_prefix="T3 Code"
+          if [[ "${is_nightly}" == "true" ]]; then release_title_prefix="T3 Code Nightly"; fi
           retry() {
             local attempt=1
             until "$@"; do
@@ -4041,14 +4055,14 @@ jobs:
               --repo "${GITHUB_REPOSITORY}" \
               --draft \
               --verify-tag \
-              --title "T3 Code ${VERSION} (trulyopen)" \
+              --title "${release_title_prefix} ${VERSION} (trulyopen)" \
               --notes-file release-notes.md
           else
             retry gh release create "${upload_tag}" \
               --repo "${GITHUB_REPOSITORY}" \
               --draft \
               --target "${SOURCE_SHA}" \
-              --title "T3 Code ${VERSION} (trulyopen)" \
+              --title "${release_title_prefix} ${VERSION} (trulyopen)" \
               --notes-file release-notes.md
           fi
           draft_id="$(retry gh release view "${upload_tag}" --repo "${GITHUB_REPOSITORY}" --json databaseId --jq '.databaseId')"
@@ -4076,15 +4090,27 @@ jobs:
           if [[ "${replace_existing}" == "true" ]]; then
             retry gh release delete "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --yes
             retarget_tag "${RELEASE_TAG}" "${SOURCE_SHA}"
-            retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
-              -f "tag_name=${RELEASE_TAG}" -f "target_commitish=${SOURCE_SHA}" \
-              -F draft=false -f make_latest=true >/dev/null
+            if [[ "${is_nightly}" == "true" ]]; then
+              retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+                -f "tag_name=${RELEASE_TAG}" -f "target_commitish=${SOURCE_SHA}" \
+                -F draft=false -F prerelease=true -f make_latest=false >/dev/null
+            else
+              retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+                -f "tag_name=${RELEASE_TAG}" -f "target_commitish=${SOURCE_SHA}" \
+                -F draft=false -f make_latest=true >/dev/null
+            fi
             if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${upload_tag}" >/dev/null 2>&1; then
               retry gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${upload_tag}" >/dev/null
             fi
           else
             retarget_tag "${RELEASE_TAG}" "${SOURCE_SHA}"
-            retry gh release edit "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
+            if [[ "${is_nightly}" == "true" ]]; then
+              retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+                -f "tag_name=${RELEASE_TAG}" -f "target_commitish=${SOURCE_SHA}" \
+                -F draft=false -F prerelease=true -f make_latest=false >/dev/null
+            else
+              retry gh release edit "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
+            fi
           fi
           final_tag="$(retry gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq '.sha')"
           if [[ "${final_tag}" != "${SOURCE_SHA}" ]]; then
@@ -4095,6 +4121,12 @@ jobs:
           if [[ "$(jq -r '.draft' <<< "${release_json}")" != "false" ]]; then
             echo "::error::Release ${RELEASE_TAG} is not published."
             exit 1
+          fi
+          if [[ "${is_nightly}" == "true" ]]; then
+            if [[ "$(jq -r '.prerelease' <<< "${release_json}")" != "true" ]]; then
+              echo "::error::Nightly release ${RELEASE_TAG} is not marked prerelease."
+              exit 1
+            fi
           fi
           if [[ "$(jq -r '.assets | length' <<< "${release_json}")" != "${file_count}" ]]; then
             echo "::error::Published release ${RELEASE_TAG} does not contain all uploaded assets."
