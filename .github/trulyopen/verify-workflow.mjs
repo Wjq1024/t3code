@@ -1114,6 +1114,12 @@ export function validateWorkflowText(text, roundText) {
   requirePattern(errors, "workflow name is missing", text, /^name:\s*TrulyOpen release\s*$/m);
   requirePattern(
     errors,
+    "workflow run-name must expose upstream tag",
+    text,
+    /^run-name:\s*TrulyOpen release \$\{\{\s*inputs\.upstream_tag \|\| 'latest'\s*\}\}\s*$/m,
+  );
+  requirePattern(
+    errors,
     "workflow must be triggered by workflow_dispatch only",
     text,
     /^on:\s*\n  workflow_dispatch:\s*$/m,
@@ -2773,6 +2779,12 @@ export function validateWorkflowText(text, roundText) {
       publish,
       /retarget_tag\(\)[\s\S]{0,2200}?GIT_ASKPASS="\$askpass"[\s\S]{0,1600}?push "https:\/\/github\.com\/\$\{GITHUB_REPOSITORY\}\.git" "\$\{sha\}:refs\/tags\/\$\{tag\}" --force/,
     );
+    requirePattern(
+      errors,
+      "publish must close all trusted failure issues after release",
+      publish,
+      /release_title="trulyopen release failed: \$\{UPSTREAM_TAG\}"[\s\S]{0,1600}?gh api --paginate "repos\/\$\{GITHUB_REPOSITORY\}\/issues\?state=open&per_page=100"[\s\S]{0,1600}?mapfile -t issues[\s\S]{0,1200}?for issue in "\$\{issues\[@\]\}"[\s\S]{0,500}?gh issue close "\$\{issue\}"/,
+    );
     for (const marker of [
       "retarget_tag",
       "SHA256SUMS",
@@ -2866,6 +2878,12 @@ export function validateWorkflowText(text, roundText) {
       "notify_failure must open/update a failure issue",
       failureJob,
       /gh issue (?:create|comment|list)/,
+    );
+    requirePattern(
+      errors,
+      "notify_failure must list open issues via API and filter trusted user.login",
+      failureJob,
+      /gh api --paginate "repos\/\$\{GITHUB_REPOSITORY\}\/issues\?state=open&per_page=100"[\s\S]{0,1000}?\.user\.login/,
     );
     requirePattern(
       errors,

@@ -162,6 +162,37 @@ jobs fetch source and release assets without credentials.
   recorded in state `resumes[]`, metadata, and final records. Source artifacts expire with the
   workflow's 7-day artifact retention.
 
+## Automatic upstream release scheduling
+
+A separate private repository, `Wjq1024/trulyopen-scheduler`, runs
+`.github/workflows/auto-release.yml` on a GitHub Actions `schedule` (every 30 minutes) plus manual
+`workflow_dispatch`. It owns the external automation that cannot live in this fork workflow:
+
+- Detects the latest stable upstream release and dispatches `TrulyOpen release` on `main` with an
+  explicit `upstream_tag` and default `audit_rounds: "5"`; concurrent dispatches are skipped while
+  a release run is active.
+- Creates or updates the fork's `vX.Y.Z` tag at the audited candidate SHA using the scheduler
+  repository secret `TRULYOPEN_SCHEDULER_TOKEN` (a fine-grained PAT or GitHub App token with
+  `Contents: write`, `Workflows: write`, `Issues: write`, and `Actions: write`). This is required
+  because `GITHUB_TOKEN` in this fork cannot obtain the `workflows` scope when the candidate commit
+  workflow tree differs from the default branch. The fork publish job reuses an existing matching
+  tag (`retarget_tag` skips the push); if the scheduler runs after a tag-related publish failure,
+  it creates the tag and reruns the failed jobs.
+- Retries transient failures by `rerun-failed-jobs` on the same `main` SHA (up to 3 attempts with
+  backoff, covering model endpoint errors, runner capacity, and test flakes). When `main` changes,
+  the retry budget resets and the scheduler dispatches a fresh resume using `resume_run_id` from the
+  latest run with validated state artifacts, so fixes pushed to `main` continue from the latest
+  state instead of rerunning completed rounds.
+- Re-enables repository Actions and the `TrulyOpen release` workflow if GitHub disables them, and
+  closes all trusted `trulyopen release failed: vX.Y.Z` issues with the release link after publish
+  success.
+- Workflow runs use `run-name: TrulyOpen release <tag>` so the scheduler can identify runs for a
+  release from the GitHub API without relying on local state.
+
+Rotate or replace `TRULYOPEN_SCHEDULER_TOKEN` in the scheduler repository when needed; never commit
+it to either repository. Manual dispatches of `TrulyOpen release` remain supported and bypass the
+scheduler.
+
 ## Failure handling
 
 If the initial agent, any audit RoundJob, report validation, repair, per-round verification,

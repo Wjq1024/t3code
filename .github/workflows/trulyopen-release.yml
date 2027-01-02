@@ -1,4 +1,5 @@
 name: TrulyOpen release
+run-name: TrulyOpen release ${{ inputs.upstream_tag || 'latest' }}
 
 # Watches pingdotgg/t3code for a new stable release (vX.Y.Z), removes telemetry and related
 # outbound reporting with an agent, verifies the result, builds the Windows/macOS/Linux desktop
@@ -4100,13 +4101,15 @@ jobs:
             exit 1
           fi
           repo_owner="${GITHUB_REPOSITORY%%/*}"
+          release_title="trulyopen release failed: ${UPSTREAM_TAG}"
           failure_marker="<!-- trulyopen-release-failure:${GITHUB_REPOSITORY}:${UPSTREAM_TAG} -->"
           run_prefix="Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/"
-          issue_json="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"trulyopen release failed: ${UPSTREAM_TAG}\" in:title" --json number,author,body 2>/dev/null || printf '[]')"
-          issue="$(jq -r --arg bot "github-actions[bot]" --arg owner "${repo_owner}" --arg marker "${failure_marker}" --arg run_prefix "${run_prefix}" '[.[] | select(((.author.login // "") == $bot or (.author.login // "") == $owner) and (((.body // "") | contains($marker)) or ((.body // "") | contains($run_prefix))))] | first | .number // empty' <<< "${issue_json}" 2>/dev/null || true)"
-          if [[ -n "${issue}" ]]; then
+          issue_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" 2>/dev/null | jq -s 'add // []' || printf '[]')"
+          mapfile -t issues < <(jq -r --arg title "${release_title}" --arg bot "github-actions[bot]" --arg owner "${repo_owner}" --arg marker "${failure_marker}" --arg run_prefix "${run_prefix}" '.[] | select((.pull_request == null) and (.title == $title) and (((.user.login // "") == $bot) or ((.user.login // "") == $owner)) and (((.body // "") | contains($marker)) or ((.body // "") | contains($run_prefix)))) | .number' <<< "${issue_json}" 2>/dev/null || true)
+          for issue in "${issues[@]}"; do
+            [[ -n "${issue}" ]] || continue
             gh issue close "${issue}" --repo "${GITHUB_REPOSITORY}" --comment "Released ${RELEASE_TAG}: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" || true
-          fi
+          done
 
   notify_failure:
     name: Report release failure
@@ -4170,8 +4173,8 @@ jobs:
           repo_owner="${GITHUB_REPOSITORY%%/*}"
           failure_marker="<!-- trulyopen-release-failure:${GITHUB_REPOSITORY}:${UPSTREAM_TAG} -->"
           run_prefix="Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/"
-          issue_json="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"${title}\" in:title" --json number,author,body 2>/dev/null || printf '[]')"
-          number="$(jq -r --arg bot "github-actions[bot]" --arg owner "${repo_owner}" --arg marker "${failure_marker}" --arg run_prefix "${run_prefix}" '[.[] | select(((.author.login // "") == $bot or (.author.login // "") == $owner) and (((.body // "") | contains($marker)) or ((.body // "") | contains($run_prefix))))] | first | .number // empty' <<< "${issue_json}" 2>/dev/null || true)"
+          issue_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" 2>/dev/null | jq -s 'add // []' || printf '[]')"
+          number="$(jq -r --arg title "$title" --arg bot "github-actions[bot]" --arg owner "${repo_owner}" --arg marker "${failure_marker}" --arg run_prefix "${run_prefix}" '[.[] | select((.pull_request == null) and (.title == $title) and (((.user.login // "") == $bot) or ((.user.login // "") == $owner)) and (((.body // "") | contains($marker)) or ((.body // "") | contains($run_prefix))))] | first | .number // empty' <<< "${issue_json}" 2>/dev/null || true)"
           if [[ -n "$number" ]]; then
             gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
           else

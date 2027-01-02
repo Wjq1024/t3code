@@ -65,6 +65,10 @@ NodeTest.test("real top-level and reusable round workflows pass all static invar
   NodeAssert.equal(roundJobs.length, MAX_AUDIT_ROUNDS);
   NodeAssert.ok(MIN_AUDIT_ROUNDS >= 5);
   NodeAssert.equal(/^      - id: r\d+_/m.test(baseWorkflow), false);
+  expectError(
+    mutate("run-name: TrulyOpen release ${{ inputs.upstream_tag || 'latest' }}\n", ""),
+    "workflow run-name must expose upstream tag",
+  );
   NodeAssert.ok(
     baseWorkflow.length < 486906,
     "top-level workflow must shrink below the old inline size",
@@ -771,6 +775,13 @@ NodeTest.test(
     );
     expectError(
       mutate(
+        '          release_title="trulyopen release failed: ${UPSTREAM_TAG}"',
+        '          release_title="other"',
+      ),
+      "publish must close all trusted failure issues after release",
+    );
+    expectError(
+      mutate(
         'git -c credential.helper= -c core.hooksPath=/dev/null push "https://github.com/${GITHUB_REPOSITORY}.git" "${sha}:refs/tags/${tag}" --force',
         "true",
       ),
@@ -821,6 +832,13 @@ NodeTest.test("notify_failure covers every RoundJob and finalize failure", () =>
       "    if: false",
     ),
     "notify_failure must handle failed audit/verification/timeouts",
+  );
+  expectError(
+    baseWorkflow.replaceAll(
+      "gh api --paginate \"repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100\" 2>/dev/null | jq -s 'add // []' || printf '[]'",
+      "gh issue list --repo \"$GITHUB_REPOSITORY\" --state open --json number,author,body 2>/dev/null || printf '[]'",
+    ),
+    "notify_failure must list open issues via API and filter trusted user.login",
   );
   expectError(
     mutate(
